@@ -1,6 +1,6 @@
 use crate::config::{Config, DEFAULT_PORT};
 use slint::ComponentHandle;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::thread;
