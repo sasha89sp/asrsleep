@@ -6,6 +6,7 @@
 use crate::config::{generate_token, Config, DEFAULT_PORT};
 use chrono::{Local, Timelike};
 use slint::ComponentHandle;
+use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
@@ -114,11 +115,7 @@ fn format_tray_tooltip(st: &AppState) -> String {
 
 // ---------------------------------------------------------------- расписание
 
-fn start_scheduler(
-    state: Arc<Mutex<AppState>>,
-    ui_handle: slint::Weak<AppWindow>,
-    tray_holder: Arc<Mutex<Option<tray_icon::TrayIcon>>>,
-) {
+fn start_scheduler(state: Arc<Mutex<AppState>>, ui_handle: slint::Weak<AppWindow>) {
     thread::spawn(move || {
         let mut last_checked_min = -1;
         loop {
@@ -126,17 +123,6 @@ fn start_scheduler(
             let now = Local::now();
 
             let mut st = lock(&state);
-
-            let tooltip_text = format_tray_tooltip(&st);
-            let tray_w = tray_holder.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Ok(guard) = tray_w.lock() {
-                    if let Some(ref ti) = *guard {
-                        let _ = ti.set_tooltip(Some(tooltip_text));
-                    }
-                }
-            });
-
             if !st.config.enabled {
                 continue;
             }
@@ -456,9 +442,7 @@ pub fn run() {
         configure_windows_firewall(initial_port);
     });
 
-    let tray_holder = Arc::new(Mutex::new(None::<tray_icon::TrayIcon>));
-
-    start_scheduler(state.clone(), ui.as_weak(), tray_holder.clone());
+    start_scheduler(state.clone(), ui.as_weak());
     start_http_server(state.clone(), ui.as_weak());
     start_discovery_server(state.clone());
 
@@ -580,14 +564,27 @@ pub fn run() {
     let _ = tray_menu.append(&sleep_now_item);
     let _ = tray_menu.append(&quit_item);
 
-    let tray_icon = TrayIconBuilder::new()
-        .with_menu(Box::new(tray_menu))
-        .with_menu_on_left_click(false)
-        .with_tooltip("AsrSleep")
-        .with_icon(load_tray_icon())
-        .build()
-        .expect("Failed to create system tray icon");
-    *tray_holder.lock().unwrap() = Some(tray_icon);
+    let tray_icon = Rc::new(RefCell::new(
+        TrayIconBuilder::new()
+            .with_menu(Box::new(tray_menu))
+            .with_menu_on_left_click(false)
+            .with_tooltip("AsrSleep")
+            .with_icon(load_tray_icon())
+            .build()
+            .expect("Failed to create system tray icon"),
+    ));
+
+    // Обновление тултипа в трее каждую секунду прямо в главном UI-потоке Slint
+    let tray_timer = Rc::new(slint::Timer::default());
+    {
+        let state = state.clone();
+        let tray_ref = tray_icon.clone();
+        tray_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+            let st = lock(&state);
+            let tooltip_text = format_tray_tooltip(&st);
+            let _ = tray_ref.borrow().set_tooltip(Some(tooltip_text));
+        });
+    }
 
     let weak_menu = Mutex::new(ui.as_weak());
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
