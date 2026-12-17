@@ -181,6 +181,38 @@ fn wake_listener(port: u16) {
     let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(300));
 }
 
+fn update_common_startup(enable: bool) {
+    let exe_path = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => return,
+    };
+    let program_data = std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".to_string());
+    let startup_dir = std::path::Path::new(&program_data)
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu")
+        .join("Programs")
+        .join("Startup");
+    
+    let shortcut_path = startup_dir.join("AsrSleep.lnk");
+
+    if enable {
+        let _ = std::fs::create_dir_all(&startup_dir);
+        let ps_script = format!(
+            "$ws = New-Object -ComObject WScript.Shell; $sc = $ws.CreateShortcut('{}'); $sc.TargetPath = '{}'; $sc.Arguments = '--tray'; $sc.Save()",
+            shortcut_path.display(),
+            exe_path.display()
+        );
+        let _ = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ps_script])
+            .output();
+    } else {
+        if shortcut_path.exists() {
+            let _ = std::fs::remove_file(&shortcut_path);
+        }
+    }
+}
+
 fn start_discovery_server(cfg: Arc<Mutex<Config>>) {
     thread::spawn(move || {
         let socket = match UdpSocket::bind(("0.0.0.0", 8766)) {
@@ -222,6 +254,7 @@ pub fn run() {
     let ui = AppWindow::new().expect("Failed to create Slint window");
     ui.set_is_android(false);
     ui.set_schedule_enabled(initial.enabled);
+    ui.set_autostart_enabled(initial.autostart);
     ui.set_schedule_hour(format!("{:02}", initial.hour).into());
     ui.set_schedule_minute(format!("{:02}", initial.minute).into());
     ui.set_local_ip(detect_local_ip().into());
@@ -258,16 +291,19 @@ pub fn run() {
             ui.set_port(port.to_string().into());
             ui.set_token(token.clone().into());
 
-            let (old_port, save_result) = {
+            let (old_port, autostart, save_result) = {
                 let mut c = lock(&shared);
                 let old_port = c.port;
                 c.enabled = ui.get_schedule_enabled();
+                let autostart = ui.get_autostart_enabled();
+                c.autostart = autostart;
                 c.hour = hour;
                 c.minute = minute;
                 c.port = port;
                 c.token = token;
-                (old_port, c.save(&path))
+                (old_port, autostart, c.save(&path))
             };
+            update_common_startup(autostart);
             if old_port != port {
                 wake_listener(old_port);
             }

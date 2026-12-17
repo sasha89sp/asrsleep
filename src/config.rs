@@ -14,6 +14,7 @@ pub struct Config {
     pub ip: String,
     pub port: u16,
     pub token: String,
+    pub autostart: bool,
 }
 
 impl Default for Config {
@@ -25,6 +26,7 @@ impl Default for Config {
             ip: String::new(),
             port: DEFAULT_PORT,
             token: String::new(),
+            autostart: false,
         }
     }
 }

@@ -58,6 +58,7 @@ export component AppWindow inherits Window {
 
     // Windows
     in-out property <bool> schedule-enabled: true;
+    in-out property <bool> autostart-enabled: false;
     in-out property <string> schedule-hour: "02";
     in-out property <string> schedule-minute: "00";
     in property <string> local-ip: "127.0.0.1";
@@ -110,6 +111,21 @@ export component AppWindow inherits Window {
                     Rectangle { horizontal-stretch: 1; }
                     Switch {
                         checked <=> root.schedule-enabled;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Автозапуск (все пользователи)";
+                        color: Pal.text;
+                        font-size: 14px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Switch {
+                        checked <=> root.autostart-enabled;
                     }
                 }
 
