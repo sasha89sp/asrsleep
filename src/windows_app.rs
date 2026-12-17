@@ -99,6 +99,25 @@ fn handle_client(mut stream: TcpStream, expected_token: &str) {
         return;
     }
 
+    if first_line.starts_with("GET /test") || first_line.starts_with("POST /test") {
+        let provided = req
+            .lines()
+            .skip(1)
+            .filter_map(|l| l.split_once(':'))
+            .find(|(k, _)| k.trim().eq_ignore_ascii_case("x-token"))
+            .map(|(_, v)| v.trim())
+            .unwrap_or("");
+
+        if !expected_token.is_empty() && provided == expected_token {
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK");
+        } else {
+            let _ = stream.write_all(
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 9\r\nConnection: close\r\n\r\nForbidden",
+            );
+        }
+        return;
+    }
+
     if first_line.starts_with("POST /sleep") {
         let provided = req
             .lines()

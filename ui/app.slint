@@ -72,6 +72,7 @@ export component AppWindow inherits Window {
 
     callback save-clicked();
     callback sleep-clicked();
+    callback test-clicked();
     callback config-changed();
 
     title: "AsrSleep";
@@ -310,6 +311,15 @@ export component AppWindow inherits Window {
             text: "Усыпить ПК";
             fill: @linear-gradient(90deg, #0ea5e9 0%, #6366f1 100%);
             clicked => { root.sleep-clicked(); }
+        }
+
+        AccentButton {
+            height: 48px;
+            border-radius: 16px;
+            font-size: 14px;
+            text: "Проверить связь";
+            fill: #1e293b;
+            clicked => { root.test-clicked(); }
         }
 
         Text {
