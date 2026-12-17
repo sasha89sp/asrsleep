@@ -12,42 +12,53 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 
 /// POST /sleep с заголовком X-Token через std::net::TcpStream (без reqwest/OpenSSL).
 /// Возвращает (текст статуса, успех).
-fn send_sleep_request(ip: &str, port: u16, token: &str) -> (&'static str, bool) {
-    const UNREACHABLE: (&str, bool) = ("ПК недоступен", false);
+fn send_sleep_request(ip: &str, port: u16, token: &str, delay_minutes: i32) -> (String, bool) {
+    let unreachable = ("ПК недоступен".to_string(), false);
 
     let ip = ip.trim();
     if ip.is_empty() {
-        return ("Укажите IP-адрес ПК", false);
+        return ("Укажите IP-адрес ПК".to_string(), false);
     }
     let addr: SocketAddr = match (ip, port).to_socket_addrs().ok().and_then(|mut it| it.next()) {
         Some(a) => a,
-        None => return UNREACHABLE,
+        None => return unreachable,
     };
     let mut stream = match TcpStream::connect_timeout(&addr, TIMEOUT) {
         Ok(s) => s,
-        Err(_) => return UNREACHABLE,
+        Err(_) => return unreachable,
     };
     let _ = stream.set_read_timeout(Some(TIMEOUT));
     let _ = stream.set_write_timeout(Some(TIMEOUT));
 
-    let request = format!(
-        "POST /sleep HTTP/1.1\r\nHost: {ip}:{port}\r\nX-Token: {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        token = token.trim()
-    );
+    let request = if delay_minutes > 0 {
+        format!(
+            "POST /sleep HTTP/1.1\r\nHost: {ip}:{port}\r\nX-Token: {token}\r\nX-Delay: {delay_minutes}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            token = token.trim()
+        )
+    } else {
+        format!(
+            "POST /sleep HTTP/1.1\r\nHost: {ip}:{port}\r\nX-Token: {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            token = token.trim()
+        )
+    };
     if stream.write_all(request.as_bytes()).is_err() {
-        return UNREACHABLE;
+        return unreachable;
     }
 
     let mut status_line = String::new();
     if BufReader::new(&stream).read_line(&mut status_line).is_err() {
-        return UNREACHABLE;
+        return unreachable;
     }
     if status_line.contains(" 200") {
-        ("Ноутбук уходит в сон", true)
+        if delay_minutes > 0 {
+            (format!("Таймер сна запущен на {} мин", delay_minutes), true)
+        } else {
+            ("Ноутбук уходит в сон".to_string(), true)
+        }
     } else if status_line.contains(" 403") {
-        ("Неверный токен", false)
+        ("Неверный токен".to_string(), false)
     } else {
-        UNREACHABLE
+        unreachable
     }
 }
 
@@ -229,7 +240,39 @@ pub fn android_main(app: slint::android::AndroidApp) {
 
             let ui_handle = ui.as_weak();
             thread::spawn(move || {
-                let (text, ok) = send_sleep_request(&ip, port, &token);
+                let (text, ok) = send_sleep_request(&ip, port, &token, 0);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_handle.upgrade() {
+                        ui.set_status_kind(if ok { 1 } else { 2 });
+                        ui.set_status_text(text.into());
+                    }
+                });
+            });
+        });
+    }
+
+    // «Сон через X мин»: таймер отложенного сна
+    {
+        let ui_weak = ui.as_weak();
+        let path = cfg_path.clone();
+        ui.on_sleep_delay_clicked(move |minutes| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let ip = ui.get_target_ip().trim().to_string();
+            let port = parse_port(&ui.get_port());
+            let token = ui.get_token().trim().to_string();
+
+            let mut cfg = Config::load_or_create(&path);
+            cfg.ip = ip.clone();
+            cfg.port = port;
+            cfg.token = token.clone();
+            let _ = cfg.save(&path);
+
+            ui.set_status_kind(0);
+            ui.set_status_text(format!("Запуск таймера на {} мин…", minutes).into());
+
+            let ui_handle = ui.as_weak();
+            thread::spawn(move || {
+                let (text, ok) = send_sleep_request(&ip, port, &token, minutes);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_handle.upgrade() {
                         ui.set_status_kind(if ok { 1 } else { 2 });

@@ -75,6 +75,7 @@ export component AppWindow inherits Window {
 
     callback save-clicked();
     callback sleep-clicked();
+    callback sleep-delay-clicked(int);
     callback test-clicked();
     callback discover-clicked();
     callback snooze-clicked();
@@ -367,20 +368,40 @@ export component AppWindow inherits Window {
         }
 
         AccentButton {
-            height: 56px;
+            height: 52px;
             border-radius: 16px;
             font-size: 16px;
-            text: "Усыпить ПК";
+            text: "Усыпить ПК сейчас";
             fill: @linear-gradient(90deg, #0ea5e9 0%, #6366f1 100%);
             clicked => { root.sleep-clicked(); }
         }
 
+        HorizontalLayout {
+            spacing: 10px;
+            AccentButton {
+                height: 42px;
+                border-radius: 12px;
+                font-size: 13px;
+                text: "Сон через 30 мин";
+                fill: #1e293b;
+                clicked => { root.sleep-delay-clicked(30); }
+            }
+            AccentButton {
+                height: 42px;
+                border-radius: 12px;
+                font-size: 13px;
+                text: "Сон через 60 мин";
+                fill: #1e293b;
+                clicked => { root.sleep-delay-clicked(60); }
+            }
+        }
+
         AccentButton {
-            height: 48px;
-            border-radius: 16px;
+            height: 42px;
+            border-radius: 12px;
             font-size: 14px;
             text: "Проверить связь";
-            fill: #1e293b;
+            fill: #0f172a;
             clicked => { root.test-clicked(); }
         }
 

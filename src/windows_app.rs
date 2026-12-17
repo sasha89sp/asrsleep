@@ -26,11 +26,13 @@ unsafe extern "system" {
 #[link(name = "User32")]
 unsafe extern "system" {
     fn MessageBeep(uType: u32) -> i32;
+    fn LockWorkStation() -> i32;
 }
 
-/// Строго режим сна (не гибернация).
+/// Строго режим сна (не гибернация) с гарантированной блокировкой рабочего стола.
 fn trigger_sleep() {
     unsafe {
+        LockWorkStation();
         SetSuspendState(0, 0, 0);
     }
 }
@@ -81,9 +83,42 @@ fn load_tray_icon() -> Icon {
     Icon::from_rgba(img.into_raw(), w, h).expect("Failed to create tray icon")
 }
 
+fn format_tray_tooltip(st: &AppState) -> String {
+    if st.sleep_pending {
+        let mins = st.pending_seconds_left / 60;
+        let secs = st.pending_seconds_left % 60;
+        if mins > 0 {
+            format!("AsrSleep (Сон через {} мин)", mins)
+        } else {
+            format!("AsrSleep (Сон через {} сек)", secs)
+        }
+    } else if !st.config.enabled {
+        "AsrSleep (Расписание выключено)".to_string()
+    } else {
+        let now = Local::now();
+        let target_h = st.config.hour;
+        let target_m = st.config.minute;
+        let mut diff_mins = (target_h as i32 * 60 + target_m as i32) - (now.hour() as i32 * 60 + now.minute() as i32);
+        if diff_mins <= 0 {
+            diff_mins += 24 * 60;
+        }
+        let h = diff_mins / 60;
+        let m = diff_mins % 60;
+        if h > 0 {
+            format!("AsrSleep (Сон в {:02}:{:02}, через {} ч {} мин)", target_h, target_m, h, m)
+        } else {
+            format!("AsrSleep (Сон в {:02}:{:02}, через {} мин)", target_h, target_m, m)
+        }
+    }
+}
+
 // ---------------------------------------------------------------- расписание
 
-fn start_scheduler(state: Arc<Mutex<AppState>>, ui_handle: slint::Weak<AppWindow>) {
+fn start_scheduler(
+    state: Arc<Mutex<AppState>>,
+    ui_handle: slint::Weak<AppWindow>,
+    tray_holder: Arc<Mutex<Option<tray_icon::TrayIcon>>>,
+) {
     thread::spawn(move || {
         let mut last_checked_min = -1;
         loop {
@@ -91,6 +126,17 @@ fn start_scheduler(state: Arc<Mutex<AppState>>, ui_handle: slint::Weak<AppWindow
             let now = Local::now();
 
             let mut st = lock(&state);
+
+            let tooltip_text = format_tray_tooltip(&st);
+            let tray_w = tray_holder.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Ok(guard) = tray_w.lock() {
+                    if let Some(ref ti) = *guard {
+                        let _ = ti.set_tooltip(Some(tooltip_text));
+                    }
+                }
+            });
+
             if !st.config.enabled {
                 continue;
             }
@@ -114,7 +160,12 @@ fn start_scheduler(state: Arc<Mutex<AppState>>, ui_handle: slint::Weak<AppWindow
                 let ui_w = ui_handle.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_w.upgrade() {
-                        ui.set_pending_text(format!("Компьютер уснет через {} сек...", secs).into());
+                        let text = if secs >= 60 {
+                            format!("Компьютер уснет через {} мин...", (secs + 59) / 60)
+                        } else {
+                            format!("Компьютер уснет через {} сек...", secs)
+                        };
+                        ui.set_pending_text(text.into());
                     }
                 });
 
@@ -158,7 +209,11 @@ fn start_scheduler(state: Arc<Mutex<AppState>>, ui_handle: slint::Weak<AppWindow
 
 // ---------------------------------------------------------------- HTTP-сервер
 
-fn handle_client(mut stream: TcpStream, expected_token: &str) {
+fn handle_client(
+    mut stream: TcpStream,
+    state: Arc<Mutex<AppState>>,
+    ui_handle: slint::Weak<AppWindow>,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut buf = [0u8; 2048];
     let n = match stream.read(&mut buf) {
@@ -172,6 +227,11 @@ fn handle_client(mut stream: TcpStream, expected_token: &str) {
         let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK");
         return;
     }
+
+    let expected_token = {
+        let st = lock(&state);
+        st.config.token.clone()
+    };
 
     if first_line.starts_with("GET /test") || first_line.starts_with("POST /test") {
         let provided = req
@@ -202,6 +262,31 @@ fn handle_client(mut stream: TcpStream, expected_token: &str) {
             .unwrap_or("");
 
         if !expected_token.is_empty() && provided == expected_token {
+            let delay_minutes = req
+                .lines()
+                .skip(1)
+                .filter_map(|l| l.split_once(':'))
+                .find(|(k, _)| k.trim().eq_ignore_ascii_case("x-delay"))
+                .and_then(|(_, v)| v.trim().parse::<i32>().ok())
+                .unwrap_or(0);
+
+            if delay_minutes > 0 {
+                let mut st = lock(&state);
+                st.sleep_pending = true;
+                st.pending_seconds_left = delay_minutes * 60;
+                let secs = st.pending_seconds_left;
+                let ui_w = ui_handle.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_w.upgrade() {
+                        ui.set_sleep_pending(true);
+                        ui.set_pending_text(format!("Компьютер уснет через {} мин...", secs / 60).into());
+                        let _ = ui.show();
+                    }
+                });
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK");
+                return;
+            }
+
             let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK");
             let _ = stream.flush();
             drop(stream);
@@ -218,7 +303,7 @@ fn handle_client(mut stream: TcpStream, expected_token: &str) {
     let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found");
 }
 
-fn start_http_server(state: Arc<Mutex<AppState>>) {
+fn start_http_server(state: Arc<Mutex<AppState>>, ui_handle: slint::Weak<AppWindow>) {
     thread::spawn(move || loop {
         let port = {
             let st = lock(&state);
@@ -232,16 +317,18 @@ fn start_http_server(state: Arc<Mutex<AppState>>) {
             }
         };
         for incoming in listener.incoming() {
-            let (current_port, token) = {
+            let current_port = {
                 let st = lock(&state);
-                (st.config.port, st.config.token.clone())
+                st.config.port
             };
             if current_port != port {
                 break;
             }
             match incoming {
                 Ok(stream) => {
-                    thread::spawn(move || handle_client(stream, &token));
+                    let st_clone = state.clone();
+                    let ui_clone = ui_handle.clone();
+                    thread::spawn(move || handle_client(stream, st_clone, ui_clone));
                 }
                 Err(_) => thread::sleep(Duration::from_millis(200)),
             }
@@ -369,8 +456,10 @@ pub fn run() {
         configure_windows_firewall(initial_port);
     });
 
-    start_scheduler(state.clone(), ui.as_weak());
-    start_http_server(state.clone());
+    let tray_holder = Arc::new(Mutex::new(None::<tray_icon::TrayIcon>));
+
+    start_scheduler(state.clone(), ui.as_weak(), tray_holder.clone());
+    start_http_server(state.clone(), ui.as_weak());
     start_discovery_server(state.clone());
 
     // Крестик — сворачивание в трей.
@@ -491,13 +580,14 @@ pub fn run() {
     let _ = tray_menu.append(&sleep_now_item);
     let _ = tray_menu.append(&quit_item);
 
-    let _tray_icon = TrayIconBuilder::new()
+    let tray_icon = TrayIconBuilder::new()
         .with_menu(Box::new(tray_menu))
         .with_menu_on_left_click(false)
         .with_tooltip("AsrSleep")
         .with_icon(load_tray_icon())
         .build()
         .expect("Failed to create system tray icon");
+    *tray_holder.lock().unwrap() = Some(tray_icon);
 
     let weak_menu = Mutex::new(ui.as_weak());
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
