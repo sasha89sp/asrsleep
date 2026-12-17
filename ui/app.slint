@@ -1,6 +1,5 @@
 import { LineEdit, Switch, ScrollView } from "std-widgets.slint";
 
-// ---------- Палитра (как в asrsleep_simulator: Windows 11 Fluent, тёмная тема) ----------
 global Pal {
     out property <color> text: #f1f5f9;
     out property <color> muted: #94a3b8;
@@ -12,7 +11,6 @@ global Pal {
     out property <color> chip: #0f172acc;
 }
 
-// Карточка-блок
 component Card inherits Rectangle {
     background: Pal.card;
     border-radius: 12px;
@@ -20,7 +18,6 @@ component Card inherits Rectangle {
     border-color: Pal.card-border;
 }
 
-// Акцентная кнопка (заливка — цвет или градиент)
 component AccentButton inherits Rectangle {
     in property <string> text;
     in property <brush> fill: Pal.sky;
@@ -47,7 +44,6 @@ component AccentButton inherits Rectangle {
     }
 }
 
-// Подпись над полем
 component Caption inherits Text {
     color: Pal.muted;
     font-size: 11px;
@@ -68,7 +64,6 @@ export component AppWindow inherits Window {
     in-out property <string> port: "8765";
     in-out property <string> token: "";
     in-out property <string> status-text: "";
-    // 0 — нейтральный, 1 — успех, 2 — ошибка
     in-out property <int> status-kind: 0;
     in-out property <bool> sleep-pending: false;
     in-out property <string> pending-text: "";
@@ -97,231 +92,234 @@ export component AppWindow inherits Window {
     preferred-height: is-android ? 640px : 600px;
 
     // ===================== WINDOWS =====================
-    if !root.is-android : ScrollView {
+    ScrollView {
         width: 100%;
         height: 100%;
+        visible: !root.is-android;
         VerticalLayout {
             padding: 16px;
             spacing: 12px;
             alignment: start;
 
-        if root.sleep-pending : Card {
-            background: #ef444422;
-            border-color: #ef444466;
-            VerticalLayout {
-                padding: 14px;
-                spacing: 10px;
-                Text {
-                    text: root.pending-text;
-                    color: #f87171;
-                    font-size: 14px;
-                    font-weight: 600;
-                }
-                HorizontalLayout {
+            if root.sleep-pending : Card {
+                background: #ef444422;
+                border-color: #ef444466;
+                VerticalLayout {
+                    padding: 14px;
                     spacing: 10px;
-                    AccentButton {
-                        height: 36px;
-                        text: "Отложить на 30 мин";
-                        fill: #334155;
-                        clicked => { root.snooze-clicked(); }
-                    }
-                    AccentButton {
-                        height: 36px;
-                        text: "Отменить";
-                        fill: #ef4444;
-                        clicked => { root.cancel-sleep-clicked(); }
-                    }
-                }
-            }
-        }
-
-        Card {
-            VerticalLayout {
-                padding: 14px;
-                spacing: 12px;
-
-                HorizontalLayout {
-                    spacing: 8px;
                     Text {
-                        text: "Сон по расписанию";
-                        color: Pal.text;
+                        text: root.pending-text;
+                        color: #f87171;
                         font-size: 14px;
-                        font-weight: 500;
-                        vertical-alignment: center;
+                        font-weight: 600;
                     }
-                    Rectangle { horizontal-stretch: 1; }
-                    Switch {
-                        checked <=> root.schedule-enabled;
-                        toggled => { root.config-changed(); }
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: "Автозапуск Windows";
-                        color: Pal.text;
-                        font-size: 14px;
-                        font-weight: 500;
-                        vertical-alignment: center;
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                    Switch {
-                        checked <=> root.autostart-enabled;
-                        toggled => { root.config-changed(); }
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 6px;
-                    Text {
-                        text: "Ежедневно в:";
-                        color: Pal.muted;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                    LineEdit {
-                        width: 64px;
-                        horizontal-alignment: center;
-                        input-type: number;
-                        placeholder-text: "02";
-                        text <=> root.schedule-hour;
-                        edited => { root.config-changed(); }
-                    }
-                    Text {
-                        text: ":";
-                        color: Pal.muted;
-                        font-size: 16px;
-                        font-weight: 700;
-                        vertical-alignment: center;
-                    }
-                    LineEdit {
-                        width: 64px;
-                        horizontal-alignment: center;
-                        input-type: number;
-                        placeholder-text: "00";
-                        text <=> root.schedule-minute;
-                        edited => { root.config-changed(); }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        AccentButton {
+                            height: 36px;
+                            text: "Отложить на 30 мин";
+                            fill: #334155;
+                            clicked => { root.snooze-clicked(); }
+                        }
+                        AccentButton {
+                            height: 36px;
+                            text: "Отменить";
+                            fill: #ef4444;
+                            clicked => { root.cancel-sleep-clicked(); }
+                        }
                     }
                 }
             }
-        }
 
-        Card {
-            VerticalLayout {
-                padding: 14px;
-                spacing: 10px;
+            Card {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 12px;
 
-                Text {
-                    text: "ОТЛОЖЕННЫЙ СОН";
-                    color: Pal.muted;
-                    font-size: 11px;
-                    font-weight: 700;
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    LineEdit {
-                        width: 80px;
-                        input-type: number;
-                        text <=> root.delay-input;
-                        horizontal-alignment: center;
-                    }
-                    Text {
-                        text: "мин";
-                        color: Pal.muted;
-                        vertical-alignment: center;
-                        font-size: 13px;
-                    }
-                    AccentButton {
-                        height: 36px;
-                        text: "Запустить таймер сна";
-                        fill: #1e293b;
-                        horizontal-stretch: 1;
-                        clicked => { root.sleep-delay-custom-clicked(root.delay-input); }
-                    }
-                }
-            }
-        }
-
-        Card {
-            VerticalLayout {
-                padding: 14px;
-                spacing: 12px;
-
-                Text {
-                    text: "ПОДКЛЮЧЕНИЕ ТЕЛЕФОНА";
-                    color: Pal.muted;
-                    font-size: 11px;
-                    font-weight: 700;
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: "Локальный IP ПК:";
-                        color: Pal.muted;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                    Rectangle {
-                        background: Pal.chip;
-                        border-radius: 8px;
-                        min-width: ip-text.preferred-width + 20px;
-                        height: 26px;
-                        ip-text := Text {
-                            text: root.local-ip;
-                            color: #7dd3fc;
-                            font-size: 12px;
-                            font-family: "Consolas";
-                            horizontal-alignment: center;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Сон по расписанию";
+                            color: Pal.text;
+                            font-size: 14px;
+                            font-weight: 500;
                             vertical-alignment: center;
                         }
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 10px;
-                    VerticalLayout {
-                        spacing: 4px;
-                        Caption { text: "Порт"; }
-                        LineEdit {
-                            input-type: number;
-                            placeholder-text: "8765";
-                            text <=> root.port;
-                            edited => { root.config-changed(); }
+                        Rectangle { horizontal-stretch: 1; }
+                        Switch {
+                            checked <=> root.schedule-enabled;
+                            toggled => { root.config-changed(); }
                         }
                     }
-                    VerticalLayout {
-                        spacing: 4px;
-                        Caption { text: "Токен"; }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Автозапуск Windows";
+                            color: Pal.text;
+                            font-size: 14px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Switch {
+                            checked <=> root.autostart-enabled;
+                            toggled => { root.config-changed(); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "Ежедневно в:";
+                            color: Pal.muted;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
                         LineEdit {
-                            placeholder-text: "123456";
-                            text <=> root.token;
+                            width: 64px;
+                            horizontal-alignment: center;
+                            input-type: number;
+                            placeholder-text: "02";
+                            text <=> root.schedule-hour;
+                            edited => { root.config-changed(); }
+                        }
+                        Text {
+                            text: ":";
+                            color: Pal.muted;
+                            font-size: 16px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        LineEdit {
+                            width: 64px;
+                            horizontal-alignment: center;
+                            input-type: number;
+                            placeholder-text: "00";
+                            text <=> root.schedule-minute;
                             edited => { root.config-changed(); }
                         }
                     }
                 }
             }
-        }
 
-        HorizontalLayout {
-            spacing: 10px;
-            Text {
-                text: root.status-text == "" ? "Все изменения сохраняются автоматически" : root.status-text;
-                color: root.status-kind == 2 ? Pal.err : root.status-kind == 1 ? Pal.ok : #64748b;
-                font-size: 12px;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
+            Card {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+
+                    Text {
+                        text: "ОТЛОЖЕННЫЙ СОН";
+                        color: Pal.muted;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        LineEdit {
+                            width: 80px;
+                            input-type: number;
+                            text <=> root.delay-input;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "мин";
+                            color: Pal.muted;
+                            vertical-alignment: center;
+                            font-size: 13px;
+                        }
+                        AccentButton {
+                            height: 36px;
+                            text: "Запустить таймер сна";
+                            fill: #1e293b;
+                            horizontal-stretch: 1;
+                            clicked => { root.sleep-delay-custom-clicked(root.delay-input); }
+                        }
+                    }
+                }
+            }
+
+            Card {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "ПОДКЛЮЧЕНИЕ ТЕЛЕФОНА";
+                        color: Pal.muted;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Локальный IP ПК:";
+                            color: Pal.muted;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Rectangle {
+                            background: Pal.chip;
+                            border-radius: 8px;
+                            min-width: ip-text.preferred-width + 20px;
+                            height: 26px;
+                            ip-text := Text {
+                                text: root.local-ip;
+                                color: #7dd3fc;
+                                font-size: 12px;
+                                font-family: "Consolas";
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            spacing: 4px;
+                            Caption { text: "Порт"; }
+                            LineEdit {
+                                input-type: number;
+                                placeholder-text: "8765";
+                                text <=> root.port;
+                                edited => { root.config-changed(); }
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 4px;
+                            Caption { text: "Токен"; }
+                            LineEdit {
+                                placeholder-text: "123456";
+                                text <=> root.token;
+                                edited => { root.config-changed(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: root.status-text == "" ? "Все изменения сохраняются автоматически" : root.status-text;
+                    color: root.status-kind == 2 ? Pal.err : root.status-kind == 1 ? Pal.ok : #64748b;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
             }
         }
     }
 
     // ===================== ANDROID =====================
-    if root.is-android : VerticalLayout {
+    VerticalLayout {
+        visible: root.is-android;
         padding-left: 18px;
         padding-right: 18px;
         padding-top: 44px;
