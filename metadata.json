@@ -1,0 +1,6 @@
+{
+  "name": "GitHub Workspace",
+  "description": "Workspace for managing code archives and syncing to GitHub.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
