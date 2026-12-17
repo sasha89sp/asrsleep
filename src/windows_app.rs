@@ -23,10 +23,22 @@ unsafe extern "system" {
     fn SetSuspendState(hibernate: u8, force_critical: u8, disable_wake_event: u8) -> u8;
 }
 
+#[link(name = "User32")]
+unsafe extern "system" {
+    fn MessageBeep(uType: u32) -> i32;
+}
+
 /// Строго режим сна (не гибернация).
 fn trigger_sleep() {
     unsafe {
         SetSuspendState(0, 0, 0);
+    }
+}
+
+/// Системный предупреждающий звуковой сигнал Windows (chime/beep)
+fn play_warning_beep() {
+    unsafe {
+        MessageBeep(0x00000030); // MB_ICONEXCLAMATION
     }
 }
 
@@ -126,6 +138,7 @@ fn start_scheduler(state: Arc<Mutex<AppState>>, ui_handle: slint::Weak<AppWindow
                     last_checked_min = now.minute() as i32;
                     st.sleep_pending = true;
                     st.pending_seconds_left = 60;
+                    play_warning_beep();
 
                     let ui_w = ui_handle.clone();
                     let _ = slint::invoke_from_event_loop(move || {
@@ -273,6 +286,24 @@ fn update_common_startup(enable: bool) {
     }
 }
 
+fn configure_windows_firewall(port: u16) {
+    let exe_path = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => return,
+    };
+    let exe_str = exe_path.to_string_lossy();
+    let cmd = format!(
+        "netsh advfirewall firewall delete rule name=\"AsrSleep\" >nul 2>&1 & \
+         netsh advfirewall firewall add rule name=\"AsrSleep\" dir=in action=allow program=\"{}\" enable=yes profile=private,domain >nul 2>&1 & \
+         netsh advfirewall firewall add rule name=\"AsrSleep Port\" dir=in action=allow protocol=TCP localport={} enable=yes profile=private,domain >nul 2>&1 & \
+         netsh advfirewall firewall add rule name=\"AsrSleep UDP\" dir=in action=allow protocol=UDP localport=8766 enable=yes profile=private,domain >nul 2>&1",
+        exe_str, port
+    );
+    let _ = std::process::Command::new("cmd")
+        .args(["/C", &cmd])
+        .output();
+}
+
 fn start_discovery_server(state: Arc<Mutex<AppState>>) {
     thread::spawn(move || {
         let socket = match UdpSocket::bind(("0.0.0.0", 8766)) {
@@ -323,10 +354,6 @@ pub fn run() {
         cancelled_today_date: String::new(),
     }));
 
-    start_scheduler(state.clone(), AppWindow::new().unwrap().as_weak()); // temporary handle for type inference, recreated below
-    // Re-create proper scheduler with actual window handle after AppWindow creation
-    // Wait, let's create ui first.
-
     let ui = AppWindow::new().expect("Failed to create Slint window");
     ui.set_is_android(false);
     ui.set_schedule_enabled(initial.enabled);
@@ -336,6 +363,11 @@ pub fn run() {
     ui.set_local_ip(detect_local_ip().into());
     ui.set_port(initial.port.to_string().into());
     ui.set_token(initial.token.clone().into());
+
+    let initial_port = initial.port;
+    thread::spawn(move || {
+        configure_windows_firewall(initial_port);
+    });
 
     start_scheduler(state.clone(), ui.as_weak());
     start_http_server(state.clone());
@@ -417,6 +449,9 @@ pub fn run() {
                 (old_port, st.config.save(&path))
             };
             update_common_startup(autostart);
+            thread::spawn(move || {
+                configure_windows_firewall(port);
+            });
             if old_port != port {
                 wake_listener(old_port);
             }
@@ -447,10 +482,13 @@ pub fn run() {
     // Трей
     let tray_menu = Menu::new();
     let open_item = MenuItem::new("Открыть", true, None);
+    let sleep_now_item = MenuItem::new("Усыпить сейчас", true, None);
     let quit_item = MenuItem::new("Выход", true, None);
     let open_id = open_item.id().clone();
+    let sleep_now_id = sleep_now_item.id().clone();
     let quit_id = quit_item.id().clone();
     let _ = tray_menu.append(&open_item);
+    let _ = tray_menu.append(&sleep_now_item);
     let _ = tray_menu.append(&quit_item);
 
     let _tray_icon = TrayIconBuilder::new()
@@ -470,6 +508,8 @@ pub fn run() {
                     let _ = ui.show();
                 }
             });
+        } else if event.id == sleep_now_id {
+            trigger_sleep();
         } else if event.id == quit_id {
             let _ = slint::invoke_from_event_loop(|| {
                 let _ = slint::quit_event_loop();
