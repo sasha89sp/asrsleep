@@ -236,6 +236,12 @@ fn start_discovery_server(cfg: Arc<Mutex<Config>>) {
 // ---------------------------------------------------------------- приложение
 
 pub fn run() {
+    // Защита от запуска второй копии (удержание локального TCP-порта)
+    let _single_instance = match TcpListener::bind(("127.0.0.1", 48291)) {
+        Ok(l) => l,
+        Err(_) => return,
+    };
+
     let cfg_path = config_path();
     let mut initial = Config::load_or_create(&cfg_path);
     if initial.token.trim().is_empty() {
