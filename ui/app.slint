@@ -146,13 +146,14 @@ export component AppWindow inherits Window {
                     Rectangle { horizontal-stretch: 1; }
                     Switch {
                         checked <=> root.schedule-enabled;
+                        toggled => { root.config-changed(); }
                     }
                 }
 
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
-                        text: "Автозапуск (все пользователи)";
+                        text: "Автозапуск Windows";
                         color: Pal.text;
                         font-size: 14px;
                         font-weight: 500;
@@ -161,6 +162,7 @@ export component AppWindow inherits Window {
                     Rectangle { horizontal-stretch: 1; }
                     Switch {
                         checked <=> root.autostart-enabled;
+                        toggled => { root.config-changed(); }
                     }
                 }
 
@@ -179,6 +181,7 @@ export component AppWindow inherits Window {
                         input-type: number;
                         placeholder-text: "02";
                         text <=> root.schedule-hour;
+                        edited => { root.config-changed(); }
                     }
                     Text {
                         text: ":";
@@ -193,6 +196,7 @@ export component AppWindow inherits Window {
                         input-type: number;
                         placeholder-text: "00";
                         text <=> root.schedule-minute;
+                        edited => { root.config-changed(); }
                     }
                 }
             }
@@ -244,6 +248,7 @@ export component AppWindow inherits Window {
                             input-type: number;
                             placeholder-text: "8765";
                             text <=> root.port;
+                            edited => { root.config-changed(); }
                         }
                     }
                     VerticalLayout {
@@ -252,6 +257,7 @@ export component AppWindow inherits Window {
                         LineEdit {
                             placeholder-text: "123456";
                             text <=> root.token;
+                            edited => { root.config-changed(); }
                         }
                     }
                 }
@@ -261,18 +267,12 @@ export component AppWindow inherits Window {
         HorizontalLayout {
             spacing: 10px;
             Text {
-                text: root.status-text;
-                color: root.status-kind == 2 ? Pal.err : root.status-kind == 1 ? Pal.ok : Pal.muted;
+                text: root.status-text == "" ? "Все изменения сохраняются автоматически" : root.status-text;
+                color: root.status-kind == 2 ? Pal.err : root.status-kind == 1 ? Pal.ok : #64748b;
                 font-size: 12px;
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
-            }
-            AccentButton {
-                width: 128px;
-                height: 40px;
-                text: "Сохранить";
-                clicked => { root.save-clicked(); }
             }
         }
     }

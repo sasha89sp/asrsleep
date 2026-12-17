@@ -327,19 +327,24 @@ fn wake_listener(port: u16) {
     let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(300));
 }
 
-fn update_common_startup(enable: bool) {
+fn update_startup_shortcut(enable: bool) {
     let exe_path = match std::env::current_exe() {
         Ok(p) => p,
         Err(_) => return,
     };
-    let program_data = std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".to_string());
-    let startup_dir = std::path::Path::new(&program_data)
+    
+    // Стандартная папка автозагрузки текущего пользователя в AppData (не требует прав администратора)
+    let app_data = std::env::var("APPDATA").unwrap_or_default();
+    if app_data.is_empty() {
+        return;
+    }
+    let startup_dir = std::path::Path::new(&app_data)
         .join("Microsoft")
         .join("Windows")
         .join("Start Menu")
         .join("Programs")
         .join("Startup");
-    
+
     let shortcut_path = startup_dir.join("AsrSleep.lnk");
 
     if enable {
@@ -349,9 +354,14 @@ fn update_common_startup(enable: bool) {
             shortcut_path.display(),
             exe_path.display()
         );
-        let _ = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &ps_script])
-            .output();
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_script]);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
+        let _ = cmd.output();
     } else {
         if shortcut_path.exists() {
             let _ = std::fs::remove_file(&shortcut_path);
@@ -365,16 +375,21 @@ fn configure_windows_firewall(port: u16) {
         Err(_) => return,
     };
     let exe_str = exe_path.to_string_lossy();
-    let cmd = format!(
+    let cmd_str = format!(
         "netsh advfirewall firewall delete rule name=\"AsrSleep\" >nul 2>&1 & \
          netsh advfirewall firewall add rule name=\"AsrSleep\" dir=in action=allow program=\"{}\" enable=yes profile=private,domain >nul 2>&1 & \
          netsh advfirewall firewall add rule name=\"AsrSleep Port\" dir=in action=allow protocol=TCP localport={} enable=yes profile=private,domain >nul 2>&1 & \
          netsh advfirewall firewall add rule name=\"AsrSleep UDP\" dir=in action=allow protocol=UDP localport=8766 enable=yes profile=private,domain >nul 2>&1",
         exe_str, port
     );
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", &cmd])
-        .output();
+    let mut cmd = std::process::Command::new("cmd");
+    cmd.args(["/C", &cmd_str]);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    let _ = cmd.output();
 }
 
 fn start_discovery_server(state: Arc<Mutex<AppState>>) {
@@ -417,7 +432,7 @@ pub fn run() {
     if initial.port < 1024 {
         initial.port = DEFAULT_PORT;
     }
-    update_common_startup(initial.autostart);
+    update_startup_shortcut(initial.autostart);
 
     let state = Arc::new(Mutex::new(AppState {
         config: initial.clone(),
@@ -436,11 +451,6 @@ pub fn run() {
     ui.set_local_ip(detect_local_ip().into());
     ui.set_port(initial.port.to_string().into());
     ui.set_token(initial.token.clone().into());
-
-    let initial_port = initial.port;
-    thread::spawn(move || {
-        configure_windows_firewall(initial_port);
-    });
 
     start_scheduler(state.clone(), ui.as_weak());
     start_http_server(state.clone(), ui.as_weak());
@@ -482,14 +492,14 @@ pub fn run() {
         });
     }
 
-    // Кнопка «Сохранить»
+    // Автосохранение при любых изменениях (без кнопки «Сохранить»)
     let status_timer = Rc::new(slint::Timer::default());
     {
         let ui_weak = ui.as_weak();
         let state = state.clone();
         let path = cfg_path.clone();
         let status_timer = status_timer.clone();
-        ui.on_save_clicked(move || {
+        ui.on_config_changed(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
 
             let hour = ui.get_schedule_hour().trim().parse::<u32>().unwrap_or(2).min(23);
@@ -505,11 +515,6 @@ pub fn run() {
             let autostart = ui.get_autostart_enabled();
             let enabled = ui.get_schedule_enabled();
 
-            ui.set_schedule_hour(format!("{:02}", hour).into());
-            ui.set_schedule_minute(format!("{:02}", minute).into());
-            ui.set_port(port.to_string().into());
-            ui.set_token(token.clone().into());
-
             let (old_port, save_result) = {
                 let mut st = lock(&state);
                 let old_port = st.config.port;
@@ -521,10 +526,7 @@ pub fn run() {
                 st.config.token = token;
                 (old_port, st.config.save(&path))
             };
-            update_common_startup(autostart);
-            thread::spawn(move || {
-                configure_windows_firewall(port);
-            });
+            update_startup_shortcut(autostart);
             if old_port != port {
                 wake_listener(old_port);
             }
@@ -532,7 +534,7 @@ pub fn run() {
             match save_result {
                 Ok(_) => {
                     ui.set_status_kind(1);
-                    ui.set_status_text("Сохранено в config.json".into());
+                    ui.set_status_text("Настройки сохранены".into());
                 }
                 Err(_) => {
                     ui.set_status_kind(2);
