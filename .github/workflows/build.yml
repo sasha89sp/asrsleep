@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -14,14 +17,19 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # Иконка .exe (assets/icon.ico) вшивается в build.rs через winresource.
       - name: Build Windows portable executable
-        run: cargo build --release --bin AsrSleep
+        run: cargo build --release --locked --bin AsrSleep
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AsrSleep-Windows
           path: target/release/AsrSleep.exe
+          if-no-files-found: error
 
   build-android:
     runs-on: ubuntu-latest
@@ -35,10 +43,13 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Rust (Android arm64-v8a)
+      - name: Setup Rust (arm64-v8a)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
 
       - name: Install cargo-ndk
         uses: taiki-e/install-action@v2
@@ -47,16 +58,29 @@ jobs:
 
       - name: Locate Android NDK
         run: |
-          NDK_DIR=$(ls -d "$ANDROID_HOME/ndk/"* 2>/dev/null | sort -V | tail -n 1)
-          if [ -z "$NDK_DIR" ]; then
-            NDK_DIR="$ANDROID_NDK_HOME"
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            NDK=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -n 1)
           fi
-          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using NDK: $NDK"
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
 
       - name: Build Rust library for Android
+        run: cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release --lib --locked
+
+      # libc++_shared.so нужен в APK только если библиотека на него ссылается.
+      - name: Bundle libc++_shared.so if required
         run: |
-          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release --lib
-          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"              android/app/src/main/jniLibs/arm64-v8a/
+          LIB=android/app/src/main/jniLibs/arm64-v8a/libasrsleep.so
+          ls -la "$LIB"
+          if readelf -d "$LIB" | grep -q 'libc++_shared'; then
+            CXX=$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path '*aarch64-linux-android/libc++_shared.so' | head -n 1)
+            test -n "$CXX"
+            cp "$CXX" android/app/src/main/jniLibs/arm64-v8a/
+            echo "libc++_shared.so bundled"
+          else
+            echo "libc++_shared.so is not required"
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -65,12 +89,14 @@ jobs:
 
       - name: Build Android Debug APK
         working-directory: android
-        run: |
-          gradle assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../AsrSleep-debug.apk
+        run: gradle assembleDebug --no-daemon
+
+      - name: Prepare artifact
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk AsrSleep-debug.apk
 
       - name: Upload Android Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AsrSleep-Android
           path: AsrSleep-debug.apk
+          if-no-files-found: error
