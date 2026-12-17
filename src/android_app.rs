@@ -8,16 +8,16 @@ use std::time::Duration;
 
 slint::include_modules!();
 
-fn send_sleep_request(ip: &str, port: u16, token: &str) -> &'static str {
+fn send_sleep_request(ip: &str, port: u16, token: &str) -> (&'static str, i32) {
     let addr_str = format!("{}:{}", ip.trim(), port);
     let sock_addr: SocketAddr = match addr_str.to_socket_addrs().ok().and_then(|mut it| it.next()) {
         Some(a) => a,
-        None => return "ПК недоступен",
+        None => return ("ПК недоступен", 2),
     };
 
     let mut stream = match TcpStream::connect_timeout(&sock_addr, Duration::from_secs(3)) {
         Ok(s) => s,
-        Err(_) => return "ПК недоступен",
+        Err(_) => return ("ПК недоступен", 2),
     };
 
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
@@ -37,7 +37,7 @@ Connection: close
     );
 
     if stream.write_all(request.as_bytes()).is_err() {
-        return "ПК недоступен";
+        return ("ПК недоступен", 2);
     }
     let _ = stream.flush();
 
@@ -47,14 +47,14 @@ Connection: close
             let resp = String::from_utf8_lossy(&buf[..n]);
             let status_line = resp.lines().next().unwrap_or("");
             if status_line.contains("200") {
-                "Ноутбук уходит в сон"
+                ("Ноутбук уходит в сон", 1)
             } else if status_line.contains("403") {
-                "Неверный токен"
+                ("Неверный токен", 2)
             } else {
-                "ПК недоступен"
+                ("ПК недоступен", 2)
             }
         }
-        _ => "ПК недоступен",
+        _ => ("ПК недоступен", 2),
     }
 }
 
@@ -101,13 +101,15 @@ pub fn android_main(app: slint::android::AndroidApp) {
             cfg.token = token.clone();
             let _ = cfg.save(&cfg_path_sleep);
 
-            ui.set_status_text("Отправка...".into());
+            ui.set_status_kind(0);
+            ui.set_status_text("Отправка команды...".into());
 
             let ui_handle = ui.as_weak();
             thread::spawn(move || {
-                let status = send_sleep_request(&ip, port, &token);
+                let (status, kind) = send_sleep_request(&ip, port, &token);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_handle.upgrade() {
+                        ui.set_status_kind(kind);
                         ui.set_status_text(status.into());
                     }
                 });

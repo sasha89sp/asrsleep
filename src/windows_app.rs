@@ -235,8 +235,14 @@ pub fn run() {
             cfg.token = token;
 
             match cfg.save(&path_for_save) {
-                Ok(_) => ui.set_status_text("Настройки сохранены".into()),
-                Err(_) => ui.set_status_text("Ошибка сохранения config.json".into()),
+                Ok(_) => {
+                    ui.set_status_kind(1);
+                    ui.set_status_text("Настройки сохранены в config.json".into());
+                }
+                Err(_) => {
+                    ui.set_status_kind(2);
+                    ui.set_status_text("Ошибка сохранения config.json".into());
+                }
             }
         }
     });

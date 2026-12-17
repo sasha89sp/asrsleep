@@ -9,8 +9,8 @@
     android:padding="10dp">
 
     <ImageView
-        android:layout_width="28dp"
-        android:layout_height="28dp"
+        android:layout_width="30dp"
+        android:layout_height="30dp"
         android:contentDescription="@string/widget_sleep_label"
         android:src="@drawable/ic_sleep_icon" />
 

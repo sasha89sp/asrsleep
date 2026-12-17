@@ -1,12 +1,115 @@
-import { Button, CheckBox, LineEdit, VerticalBox, HorizontalBox } from "std-widgets.slint";
+component FluentSwitch inherits Rectangle {
+    in-out property <bool> checked: false;
+    callback toggled();
+
+    width: 44px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.checked ? #0ea5e9 : #334155;
+    border-width: 1px;
+    border-color: root.checked ? #38bdf8 : #475569;
+    animate background { duration: 150ms; }
+    animate border-color { duration: 150ms; }
+
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        y: 3px;
+        x: root.checked ? 23px : 3px;
+        background: #ffffff;
+        animate x { duration: 150ms; easing: ease-out; }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+}
+
+component FluentInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "";
+    in property <length> font-sz: 14px;
+    in property <bool> centered: false;
+    in property <bool> dimmed: false;
+    callback edited();
+
+    height: 38px;
+    background: root.dimmed ? #0c1322 : #090f1c;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: ti.has-focus ? #38bdf8 : #263449;
+    animate border-color { duration: 150ms; }
+
+    if root.text == "" : Text {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: root.placeholder;
+        color: #475569;
+        font-size: root.font-sz;
+        horizontal-alignment: root.centered ? center : left;
+        vertical-alignment: center;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+
+        ti := TextInput {
+            text <=> root.text;
+            color: root.dimmed ? #64748b : #f8fafc;
+            font-size: root.font-sz;
+            font-weight: root.centered ? 600 : 400;
+            horizontal-alignment: root.centered ? center : left;
+            vertical-alignment: center;
+            single-line: true;
+            edited => { root.edited(); }
+        }
+    }
+}
+
+component FluentButton inherits Rectangle {
+    in property <string> label: "";
+    in property <length> font-sz: 14px;
+    callback clicked();
+
+    height: 44px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: ta.has-hover ? #7dd3fc : #38bdf844;
+    background: ta.pressed
+        ? @linear-gradient(135deg, #0284c7 0%, #1d4ed8 100%)
+        : (ta.has-hover
+            ? @linear-gradient(135deg, #38bdf8 0%, #3b82f6 100%)
+            : @linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%));
+
+    Text {
+        text: root.label;
+        color: #ffffff;
+        font-size: root.font-sz;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
 
 export component AppWindow inherits Window {
     title: "AsrSleep";
-    min-width: is-android ? 320px : 380px;
-    min-height: is-android ? 480px : 360px;
-    preferred-width: is-android ? 360px : 400px;
-    preferred-height: is-android ? 640px : 380px;
-    background: #0f172a;
+    min-width: is-android ? 320px : 390px;
+    min-height: is-android ? 520px : 440px;
+    preferred-width: is-android ? 360px : 410px;
+    preferred-height: is-android ? 680px : 460px;
+    background: #0b1120;
 
     in property <bool> is-android: false;
 
@@ -21,227 +124,381 @@ export component AppWindow inherits Window {
     in-out property <string> port: "8765";
     in-out property <string> token: "482915";
     in-out property <string> status-text: "";
+    // 0 = info (sky), 1 = success (emerald), 2 = error (rose)
+    in-out property <int> status-kind: 0;
 
     callback save-clicked();
     callback sleep-clicked();
     callback config-changed();
 
-    VerticalBox {
-        padding: 20px;
+    VerticalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-top: is-android ? 36px : 18px;
+        padding-bottom: 20px;
         spacing: 14px;
+        alignment: start;
 
-        // Header
-        HorizontalBox {
-            spacing: 10px;
-            alignment: start;
+        // ==================== HEADER ====================
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: space-between;
 
-            Text {
-                text: "AsrSleep";
-                font-size: 22px;
-                font-weight: 700;
-                color: #f8fafc;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+
+                Image {
+                    source: @image-url("../assets/icon.png");
+                    width: 34px;
+                    height: 34px;
+                    image-fit: contain;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+
+                    Text {
+                        text: "AsrSleep";
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: #f8fafc;
+                    }
+                    Text {
+                        text: is-android ? "Удалённый сон ПК" : "Сон по расписанию и Wi-Fi";
+                        font-size: 11px;
+                        color: #94a3b8;
+                    }
+                }
             }
-            Text {
-                text: is-android ? "Android" : "Windows";
-                font-size: 13px;
-                color: #38bdf8;
-                vertical-alignment: bottom;
+
+            // Platform pill badge
+            Rectangle {
+                height: 24px;
+                border-radius: 12px;
+                background: #132038;
+                border-width: 1px;
+                border-color: #1e3a5f;
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    alignment: center;
+
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 4px;
+                        y: (parent.height - self.height) / 2;
+                        background: #38bdf8;
+                    }
+
+                    Text {
+                        text: is-android ? "Android" : "Активен";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: #7dd3fc;
+                        vertical-alignment: center;
+                    }
+                }
             }
         }
 
         // ==================== WINDOWS UI ====================
-        if !is-android : VerticalBox {
+        if !is-android : VerticalLayout {
             spacing: 12px;
-            padding: 0px;
 
-            // Schedule card
+            // Card 1: Daily schedule
             Rectangle {
-                background: #1e293b;
-                border-radius: 10px;
+                background: #111b2e;
+                border-radius: 12px;
                 border-width: 1px;
-                border-color: #334155;
+                border-color: #1e2d45;
 
-                VerticalBox {
+                VerticalLayout {
                     padding: 14px;
-                    spacing: 10px;
+                    spacing: 12px;
 
-                    CheckBox {
-                        text: "Сон по расписанию (ежедневно)";
-                        checked <=> root.schedule-enabled;
+                    HorizontalLayout {
+                        alignment: space-between;
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: "Сон по расписанию";
+                                font-size: 14px;
+                                font-weight: 600;
+                                color: #f1f5f9;
+                            }
+                            Text {
+                                text: "Ежедневный перевод в режим сна";
+                                font-size: 11px;
+                                color: #64748b;
+                            }
+                        }
+
+                        FluentSwitch {
+                            checked <=> root.schedule-enabled;
+                        }
                     }
 
-                    HorizontalBox {
-                        spacing: 8px;
-                        alignment: start;
+                    Rectangle {
+                        height: 1px;
+                        background: #1e293b;
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
 
                         Text {
-                            text: "Время:";
+                            text: "Время сна";
+                            font-size: 13px;
                             color: #cbd5e1;
                             vertical-alignment: center;
                         }
-                        LineEdit {
-                            width: 56px;
-                            text <=> root.schedule-hour;
-                            placeholder-text: "02";
-                        }
-                        Text {
-                            text: ":";
-                            color: #f8fafc;
-                            font-size: 18px;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                        LineEdit {
-                            width: 56px;
-                            text <=> root.schedule-minute;
-                            placeholder-text: "00";
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+
+                            FluentInput {
+                                width: 54px;
+                                height: 36px;
+                                font-sz: 16px;
+                                centered: true;
+                                dimmed: !root.schedule-enabled;
+                                text <=> root.schedule-hour;
+                                placeholder: "02";
+                            }
+
+                            Text {
+                                text: ":";
+                                color: root.schedule-enabled ? #38bdf8 : #475569;
+                                font-size: 18px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+
+                            FluentInput {
+                                width: 54px;
+                                height: 36px;
+                                font-sz: 16px;
+                                centered: true;
+                                dimmed: !root.schedule-enabled;
+                                text <=> root.schedule-minute;
+                                placeholder: "00";
+                            }
                         }
                     }
                 }
             }
 
-            // Network / Android connection card
+            // Card 2: Phone connection (Wi-Fi)
             Rectangle {
-                background: #1e293b;
-                border-radius: 10px;
+                background: #111b2e;
+                border-radius: 12px;
                 border-width: 1px;
-                border-color: #334155;
+                border-color: #1e2d45;
 
-                VerticalBox {
+                VerticalLayout {
                     padding: 14px;
                     spacing: 10px;
 
                     Text {
-                        text: "Подключение телефона (Wi-Fi)";
-                        font-size: 13px;
-                        font-weight: 600;
-                        color: #94a3b8;
+                        text: "ПОДКЛЮЧЕНИЕ ТЕЛЕФОНА (WI-FI)";
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: #64748b;
                     }
 
-                    HorizontalBox {
-                        spacing: 8px;
-                        alignment: space-between;
-                        Text {
-                            text: "IP этого ПК:";
-                            color: #cbd5e1;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: root.local-ip;
-                            color: #38bdf8;
-                            font-size: 15px;
-                            font-weight: 700;
-                            vertical-alignment: center;
+                    // Local IP highlight pill
+                    Rectangle {
+                        height: 36px;
+                        border-radius: 8px;
+                        background: #0d1829;
+                        border-width: 1px;
+                        border-color: #1e3a5f;
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            alignment: space-between;
+
+                            Text {
+                                text: "IP этого ПК";
+                                font-size: 12px;
+                                color: #94a3b8;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: root.local-ip;
+                                font-size: 14px;
+                                font-weight: 700;
+                                color: #38bdf8;
+                                vertical-alignment: center;
+                            }
                         }
                     }
 
-                    HorizontalBox {
-                        spacing: 8px;
-                        Text {
-                            text: "Порт:";
-                            width: 60px;
-                            color: #cbd5e1;
-                            vertical-alignment: center;
-                        }
-                        LineEdit {
-                            text <=> root.port;
-                            placeholder-text: "8765";
-                        }
-                    }
+                    // Port & Token row
+                    HorizontalLayout {
+                        spacing: 10px;
 
-                    HorizontalBox {
-                        spacing: 8px;
-                        Text {
-                            text: "Токен:";
-                            width: 60px;
-                            color: #cbd5e1;
-                            vertical-alignment: center;
+                        VerticalLayout {
+                            spacing: 4px;
+                            horizontal-stretch: 1;
+
+                            Text {
+                                text: "Порт";
+                                font-size: 11px;
+                                color: #94a3b8;
+                            }
+                            FluentInput {
+                                text <=> root.port;
+                                placeholder: "8765";
+                            }
                         }
-                        LineEdit {
-                            text <=> root.token;
-                            placeholder-text: "482915";
+
+                        VerticalLayout {
+                            spacing: 4px;
+                            horizontal-stretch: 2;
+
+                            Text {
+                                text: "Токен доступа";
+                                font-size: 11px;
+                                color: #94a3b8;
+                            }
+                            FluentInput {
+                                text <=> root.token;
+                                placeholder: "482915";
+                            }
                         }
                     }
                 }
             }
 
-            Button {
-                text: "Сохранить";
-                primary: true;
-                height: 40px;
+            FluentButton {
+                label: "Сохранить";
                 clicked => { root.save-clicked(); }
             }
 
             if root.status-text != "" : Text {
                 text: root.status-text;
-                color: #38bdf8;
-                font-size: 13px;
+                color: root.status-kind == 1 ? #34d399 : (root.status-kind == 2 ? #f87171 : #38bdf8);
+                font-size: 12px;
+                font-weight: 600;
                 horizontal-alignment: center;
             }
         }
 
         // ==================== ANDROID UI ====================
-        if is-android : VerticalBox {
-            spacing: 14px;
-            padding: 0px;
+        if is-android : VerticalLayout {
+            spacing: 16px;
 
             Rectangle {
-                background: #1e293b;
-                border-radius: 12px;
+                background: #111b2e;
+                border-radius: 14px;
                 border-width: 1px;
-                border-color: #334155;
+                border-color: #1e2d45;
 
-                VerticalBox {
+                VerticalLayout {
                     padding: 16px;
                     spacing: 12px;
 
                     Text {
-                        text: "IP-адрес ПК";
-                        color: #94a3b8;
-                        font-size: 13px;
+                        text: "ПОДКЛЮЧЕНИЕ К НОУТБУКУ";
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: #64748b;
                     }
-                    LineEdit {
-                        text <=> root.target-ip;
-                        placeholder-text: "192.168.1.100";
-                        edited => { root.config-changed(); }
+
+                    VerticalLayout {
+                        spacing: 5px;
+                        Text {
+                            text: "IP-адрес ПК";
+                            font-size: 12px;
+                            color: #94a3b8;
+                        }
+                        FluentInput {
+                            height: 44px;
+                            font-sz: 15px;
+                            text <=> root.target-ip;
+                            placeholder: "192.168.1.100";
+                            edited => { root.config-changed(); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+
+                        VerticalLayout {
+                            spacing: 5px;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: "Порт";
+                                font-size: 12px;
+                                color: #94a3b8;
+                            }
+                            FluentInput {
+                                height: 44px;
+                                font-sz: 15px;
+                                text <=> root.port;
+                                placeholder: "8765";
+                                edited => { root.config-changed(); }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 5px;
+                            horizontal-stretch: 2;
+                            Text {
+                                text: "Токен";
+                                font-size: 12px;
+                                color: #94a3b8;
+                            }
+                            FluentInput {
+                                height: 44px;
+                                font-sz: 15px;
+                                text <=> root.token;
+                                placeholder: "482915";
+                                edited => { root.config-changed(); }
+                            }
+                        }
                     }
 
                     Text {
-                        text: "Порт";
-                        color: #94a3b8;
-                        font-size: 13px;
-                    }
-                    LineEdit {
-                        text <=> root.port;
-                        placeholder-text: "8765";
-                        edited => { root.config-changed(); }
-                    }
-
-                    Text {
-                        text: "Токен";
-                        color: #94a3b8;
-                        font-size: 13px;
-                    }
-                    LineEdit {
-                        text <=> root.token;
-                        placeholder-text: "482915";
-                        edited => { root.config-changed(); }
+                        text: "Настройки сохраняются автоматически и используются виджетом";
+                        font-size: 11px;
+                        color: #64748b;
+                        wrap: word-wrap;
                     }
                 }
             }
 
-            Button {
-                text: "Усыпить ПК";
-                primary: true;
-                height: 54px;
+            FluentButton {
+                height: 56px;
+                font-sz: 16px;
+                label: "Усыпить ПК";
                 clicked => { root.sleep-clicked(); }
             }
 
-            Text {
-                text: root.status-text;
-                color: #38bdf8;
-                font-size: 15px;
-                horizontal-alignment: center;
+            if root.status-text != "" : Rectangle {
+                height: 42px;
+                border-radius: 10px;
+                background: #111b2e;
+                border-width: 1px;
+                border-color: root.status-kind == 1 ? #065f46 : (root.status-kind == 2 ? #7f1d1d : #1e3a5f);
+
+                Text {
+                    text: root.status-text;
+                    color: root.status-kind == 1 ? #34d399 : (root.status-kind == 2 ? #f87171 : #38bdf8);
+                    font-size: 14px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
             }
         }
     }
