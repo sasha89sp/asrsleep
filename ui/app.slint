@@ -70,11 +70,15 @@ export component AppWindow inherits Window {
     in-out property <string> status-text: "";
     // 0 — нейтральный, 1 — успех, 2 — ошибка
     in-out property <int> status-kind: 0;
+    in-out property <bool> sleep-pending: false;
+    in-out property <string> pending-text: "";
 
     callback save-clicked();
     callback sleep-clicked();
     callback test-clicked();
     callback discover-clicked();
+    callback snooze-clicked();
+    callback cancel-sleep-clicked();
     callback config-changed();
 
     title: "AsrSleep";
@@ -93,6 +97,36 @@ export component AppWindow inherits Window {
         padding: 16px;
         spacing: 12px;
         alignment: start;
+
+        if root.sleep-pending : Card {
+            background: #ef444422;
+            border-color: #ef444466;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+                Text {
+                    text: root.pending-text;
+                    color: #f87171;
+                    font-size: 14px;
+                    font-weight: 600;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    AccentButton {
+                        height: 36px;
+                        text: "Отложить на 30 мин";
+                        fill: #334155;
+                        clicked => { root.snooze-clicked(); }
+                    }
+                    AccentButton {
+                        height: 36px;
+                        text: "Отменить";
+                        fill: #ef4444;
+                        clicked => { root.cancel-sleep-clicked(); }
+                    }
+                }
+            }
+        }
 
         Card {
             VerticalLayout {
