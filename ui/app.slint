@@ -1,4 +1,4 @@
-import { LineEdit, Switch } from "std-widgets.slint";
+import { LineEdit, Switch, ScrollView } from "std-widgets.slint";
 
 // ---------- Палитра (как в asrsleep_simulator: Windows 11 Fluent, тёмная тема) ----------
 global Pal {
@@ -89,18 +89,21 @@ export component AppWindow inherits Window {
     icon: @image-url("../assets/icon.png");
     background: is-android ? #0f1628 : #181c27;
 
-    min-width: is-android ? 300px : 400px;
-    max-width: is-android ? 100000px : 400px;
-    min-height: is-android ? 420px : (root.sleep-pending ? 480px : 350px);
-    max-height: is-android ? 100000px : (root.sleep-pending ? 650px : 350px);
-    preferred-width: is-android ? 360px : 400px;
-    preferred-height: is-android ? 640px : (root.sleep-pending ? 480px : 350px);
+    min-width: is-android ? 300px : 420px;
+    max-width: is-android ? 100000px : 10000px;
+    min-height: is-android ? 420px : 520px;
+    max-height: is-android ? 100000px : 10000px;
+    preferred-width: is-android ? 360px : 460px;
+    preferred-height: is-android ? 640px : 600px;
 
     // ===================== WINDOWS =====================
-    if !root.is-android : VerticalLayout {
-        padding: 16px;
-        spacing: 12px;
-        alignment: start;
+    if !root.is-android : ScrollView {
+        width: 100%;
+        height: 100%;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            alignment: start;
 
         if root.sleep-pending : Card {
             background: #ef444422;
