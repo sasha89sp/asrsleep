@@ -9,5 +9,5 @@ fn main() {
     windows_app::run();
 
     #[cfg(not(target_os = "windows"))]
-    eprintln!("AsrSleep desktop binary is intended for Windows.");
+    eprintln!("AsrSleep.exe предназначен для Windows.");
 }

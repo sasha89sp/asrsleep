@@ -1,9 +1,12 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+pub const DEFAULT_PORT: u16 = 8765;
+
+/// Общий конфиг Windows-приложения, Android-приложения и Kotlin-виджета (`config.json`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     pub enabled: bool,
     pub hour: u32,
@@ -19,23 +22,31 @@ impl Default for Config {
             enabled: true,
             hour: 2,
             minute: 0,
-            ip: "192.168.1.100".to_string(),
-            port: 8765,
-            token: generate_token(),
+            ip: String::new(),
+            port: DEFAULT_PORT,
+            token: String::new(),
         }
     }
 }
 
-fn generate_token() -> String {
+/// Случайный 6-значный код (источник случайности — RandomState, т.е. ОС).
+#[cfg(target_os = "windows")]
+pub fn generate_token() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(482915);
-    let code = 100_000 + (nanos % 900_000);
-    format!("{:06}", code)
+        .map(|d| d.as_nanos())
+        .unwrap_or(482_915);
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u128(nanos);
+    format!("{:06}", 100_000 + hasher.finish() % 900_000)
 }
 
 impl Config {
+    /// Читает конфиг; если файла нет или он повреждён — создаёт значения по умолчанию.
     pub fn load_or_create(path: &Path) -> Self {
         if let Ok(content) = fs::read_to_string(path) {
             if let Ok(cfg) = serde_json::from_str::<Config>(&content) {
@@ -47,11 +58,15 @@ impl Config {
         cfg
     }
 
+    /// Атомарная запись (временный файл + переименование), чтобы виджет
+    /// никогда не прочитал наполовину записанный файл.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let json = serde_json::to_string_pretty(self)?;
-        fs::write(path, json)
+        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, json)?;
+        fs::rename(&tmp, path)
     }
 }

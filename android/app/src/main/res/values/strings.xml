@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">AsrSleep</string>
+    <string name="widget_label">AsrSleep — Сон</string>
+    <string name="widget_description">Одно нажатие — ноутбук уходит в сон</string>
     <string name="widget_sleep_label">Сон</string>
+    <string name="widget_sleep_sub">AsrSleep ПК</string>
 </resources>

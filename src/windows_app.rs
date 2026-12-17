@@ -1,26 +1,32 @@
-use crate::config::Config;
+use crate::config::{generate_token, Config, DEFAULT_PORT};
 use chrono::{Local, Timelike};
 use slint::ComponentHandle;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
-use tray_icon::{Icon, MouseButton, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
 slint::include_modules!();
 
 #[link(name = "PowrProf")]
-extern "system" {
+unsafe extern "system" {
     fn SetSuspendState(hibernate: u8, force_critical: u8, disable_wake_event: u8) -> u8;
 }
 
+/// Строго режим сна (не гибернация).
 fn trigger_sleep() {
     unsafe {
         SetSuspendState(0, 0, 0);
     }
+}
+
+fn lock(cfg: &Mutex<Config>) -> MutexGuard<'_, Config> {
+    cfg.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn config_path() -> PathBuf {
@@ -42,22 +48,24 @@ fn detect_local_ip() -> String {
 }
 
 fn load_tray_icon() -> Icon {
-    let bytes = include_bytes!("../assets/icon.png");
-    let img = image::load_from_memory(bytes)
-        .expect("Failed to decode embedded icon.png")
+    let img = image::load_from_memory(include_bytes!("../assets/icon.png"))
+        .expect("Failed to decode assets/icon.png")
+        .resize(32, 32, image::imageops::FilterType::Lanczos3)
         .into_rgba8();
     let (w, h) = img.dimensions();
     Icon::from_rgba(img.into_raw(), w, h).expect("Failed to create tray icon")
 }
 
-fn start_scheduler(shared_cfg: Arc<Mutex<Config>>) {
+// ---------------------------------------------------------------- расписание
+
+fn start_scheduler(cfg: Arc<Mutex<Config>>) {
     thread::spawn(move || {
         let mut last_triggered_date = String::new();
         loop {
             thread::sleep(Duration::from_secs(15));
             let (enabled, hour, minute) = {
-                let cfg = shared_cfg.lock().unwrap();
-                (cfg.enabled, cfg.hour, cfg.minute)
+                let c = lock(&cfg);
+                (c.enabled, c.hour, c.minute)
             };
             if !enabled {
                 continue;
@@ -74,9 +82,11 @@ fn start_scheduler(shared_cfg: Arc<Mutex<Config>>) {
     });
 }
 
+// ---------------------------------------------------------------- HTTP-сервер
+
 fn handle_client(mut stream: TcpStream, expected_token: &str) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let mut buf = [0u8; 4096];
+    let mut buf = [0u8; 2048];
     let n = match stream.read(&mut buf) {
         Ok(n) if n > 0 => n,
         _ => return,
@@ -85,114 +95,167 @@ fn handle_client(mut stream: TcpStream, expected_token: &str) {
     let first_line = req.lines().next().unwrap_or("");
 
     if first_line.starts_with("GET /ping") {
-        let _ = stream.write_all(b"HTTP/1.1 200 OK
-Content-Length: 2
-Connection: close
-
-OK");
-        let _ = stream.flush();
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK");
         return;
     }
 
     if first_line.starts_with("POST /sleep") {
-        let mut provided_token = "";
-        for line in req.lines().skip(1) {
-            if let Some((k, v)) = line.split_once(':') {
-                if k.trim().eq_ignore_ascii_case("x-token") {
-                    provided_token = v.trim();
-                    break;
-                }
-            }
-        }
+        let provided = req
+            .lines()
+            .skip(1)
+            .filter_map(|l| l.split_once(':'))
+            .find(|(k, _)| k.trim().eq_ignore_ascii_case("x-token"))
+            .map(|(_, v)| v.trim())
+            .unwrap_or("");
 
-        if provided_token == expected_token {
-            let _ = stream.write_all(b"HTTP/1.1 200 OK
-Content-Length: 2
-Connection: close
-
-OK");
+        if !expected_token.is_empty() && provided == expected_token {
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK");
             let _ = stream.flush();
             drop(stream);
+            // Дать телефону время получить ответ до обрыва Wi-Fi.
             thread::sleep(Duration::from_millis(400));
             trigger_sleep();
         } else {
             let _ = stream.write_all(
-                b"HTTP/1.1 403 Forbidden
-Content-Length: 9
-Connection: close
-
-Forbidden",
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 9\r\nConnection: close\r\n\r\nForbidden",
             );
-            let _ = stream.flush();
         }
         return;
     }
 
-    let _ = stream.write_all(
-        b"HTTP/1.1 404 Not Found
-Content-Length: 9
-Connection: close
-
-Not Found",
-    );
+    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found");
 }
 
-fn start_http_server(shared_cfg: Arc<Mutex<Config>>) {
+/// Блокирующий accept (0% CPU в простое). При смене порта Save «будит» старый
+/// сокет локальным подключением, и сервер перепривязывается к новому порту.
+fn start_http_server(cfg: Arc<Mutex<Config>>) {
     thread::spawn(move || loop {
-        let port = shared_cfg.lock().unwrap().port;
-        let addr = format!("0.0.0.0:{}", port);
-        let listener = match TcpListener::bind(&addr) {
+        let port = lock(&cfg).port;
+        let listener = match TcpListener::bind(("0.0.0.0", port)) {
             Ok(l) => l,
             Err(_) => {
+                // Порт занят — повторить попытку (порт могут сменить кнопкой «Сохранить»).
                 thread::sleep(Duration::from_secs(2));
                 continue;
             }
         };
-        let _ = listener.set_nonblocking(true);
-
-        loop {
+        for incoming in listener.incoming() {
             let (current_port, token) = {
-                let cfg = shared_cfg.lock().unwrap();
-                (cfg.port, cfg.token.clone())
+                let c = lock(&cfg);
+                (c.port, c.token.clone())
             };
             if current_port != port {
                 break;
             }
-
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    let tok = token.clone();
-                    thread::spawn(move || handle_client(stream, &tok));
+            match incoming {
+                Ok(stream) => {
+                    thread::spawn(move || handle_client(stream, &token));
                 }
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(50));
-                }
-                Err(_) => {
-                    thread::sleep(Duration::from_millis(200));
-                }
+                Err(_) => thread::sleep(Duration::from_millis(200)),
             }
         }
     });
 }
 
+fn wake_listener(port: u16) {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(300));
+}
+
+// ---------------------------------------------------------------- приложение
+
 pub fn run() {
     let cfg_path = config_path();
-    let initial_cfg = Config::load_or_create(&cfg_path);
-    let shared_cfg = Arc::new(Mutex::new(initial_cfg.clone()));
+    let mut initial = Config::load_or_create(&cfg_path);
+    if initial.token.trim().is_empty() {
+        initial.token = generate_token();
+        let _ = initial.save(&cfg_path);
+    }
+    if initial.port < 1024 {
+        initial.port = DEFAULT_PORT;
+    }
+    let shared = Arc::new(Mutex::new(initial.clone()));
 
-    start_scheduler(shared_cfg.clone());
-    start_http_server(shared_cfg.clone());
+    start_scheduler(shared.clone());
+    start_http_server(shared.clone());
 
     let ui = AppWindow::new().expect("Failed to create Slint window");
     ui.set_is_android(false);
-    ui.set_schedule_enabled(initial_cfg.enabled);
-    ui.set_schedule_hour(format!("{:02}", initial_cfg.hour).into());
-    ui.set_schedule_minute(format!("{:02}", initial_cfg.minute).into());
+    ui.set_schedule_enabled(initial.enabled);
+    ui.set_schedule_hour(format!("{:02}", initial.hour).into());
+    ui.set_schedule_minute(format!("{:02}", initial.minute).into());
     ui.set_local_ip(detect_local_ip().into());
-    ui.set_port(initial_cfg.port.to_string().into());
-    ui.set_token(initial_cfg.token.into());
+    ui.set_port(initial.port.to_string().into());
+    ui.set_token(initial.token.clone().into());
 
-    // System tray setup
+    // Крестик — сворачивание в трей (таймер и сервер продолжают работать).
+    ui.window()
+        .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+
+    // Кнопка «Сохранить»: пишет config.json и сразу применяет настройки.
+    let status_timer = Rc::new(slint::Timer::default());
+    {
+        let ui_weak = ui.as_weak();
+        let shared = shared.clone();
+        let path = cfg_path.clone();
+        let status_timer = status_timer.clone();
+        ui.on_save_clicked(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+
+            let hour = ui.get_schedule_hour().trim().parse::<u32>().unwrap_or(2).min(23);
+            let minute = ui.get_schedule_minute().trim().parse::<u32>().unwrap_or(0).min(59);
+            let mut port = ui.get_port().trim().parse::<u16>().unwrap_or(DEFAULT_PORT);
+            if port < 1024 {
+                port = DEFAULT_PORT;
+            }
+            let mut token = ui.get_token().trim().to_string();
+            if token.is_empty() {
+                token = generate_token();
+            }
+
+            ui.set_schedule_hour(format!("{:02}", hour).into());
+            ui.set_schedule_minute(format!("{:02}", minute).into());
+            ui.set_port(port.to_string().into());
+            ui.set_token(token.clone().into());
+
+            let (old_port, save_result) = {
+                let mut c = lock(&shared);
+                let old_port = c.port;
+                c.enabled = ui.get_schedule_enabled();
+                c.hour = hour;
+                c.minute = minute;
+                c.port = port;
+                c.token = token;
+                (old_port, c.save(&path))
+            };
+            if old_port != port {
+                wake_listener(old_port);
+            }
+
+            match save_result {
+                Ok(_) => {
+                    ui.set_status_kind(1);
+                    ui.set_status_text("Сохранено в config.json".into());
+                }
+                Err(_) => {
+                    ui.set_status_kind(2);
+                    ui.set_status_text("Не удалось записать config.json".into());
+                }
+            }
+            let ui_weak2 = ui.as_weak();
+            status_timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_secs(3),
+                move || {
+                    if let Some(ui) = ui_weak2.upgrade() {
+                        ui.set_status_text("".into());
+                    }
+                },
+            );
+        });
+    }
+
+    // Системный трей: «Открыть» / «Выход». События приходят без опроса.
     let tray_menu = Menu::new();
     let open_item = MenuItem::new("Открыть", true, None);
     let quit_item = MenuItem::new("Выход", true, None);
@@ -203,75 +266,49 @@ pub fn run() {
 
     let _tray_icon = TrayIconBuilder::new()
         .with_menu(Box::new(tray_menu))
+        .with_menu_on_left_click(false)
         .with_tooltip("AsrSleep")
         .with_icon(load_tray_icon())
         .build()
         .expect("Failed to create system tray icon");
 
-    // Hide to tray on close button
-    ui.window().on_close_requested(|| slint::CloseRequestResponse::HideWindow);
-
-    // Save button handler
-    let ui_weak = ui.as_weak();
-    let cfg_for_save = shared_cfg.clone();
-    let path_for_save = cfg_path.clone();
-    ui.on_save_clicked(move || {
-        if let Some(ui) = ui_weak.upgrade() {
-            let hour = ui.get_schedule_hour().trim().parse::<u32>().unwrap_or(2).min(23);
-            let minute = ui.get_schedule_minute().trim().parse::<u32>().unwrap_or(0).min(59);
-            let port = ui.get_port().trim().parse::<u16>().unwrap_or(8765);
-            let token = ui.get_token().trim().to_string();
-            let enabled = ui.get_schedule_enabled();
-
-            ui.set_schedule_hour(format!("{:02}", hour).into());
-            ui.set_schedule_minute(format!("{:02}", minute).into());
-            ui.set_port(port.to_string().into());
-
-            let mut cfg = cfg_for_save.lock().unwrap();
-            cfg.enabled = enabled;
-            cfg.hour = hour;
-            cfg.minute = minute;
-            cfg.port = port;
-            cfg.token = token;
-
-            match cfg.save(&path_for_save) {
-                Ok(_) => {
-                    ui.set_status_kind(1);
-                    ui.set_status_text("Настройки сохранены в config.json".into());
-                }
-                Err(_) => {
-                    ui.set_status_kind(2);
-                    ui.set_status_text("Ошибка сохранения config.json".into());
-                }
-            }
-        }
-    });
-
-    // Poll tray events on main thread
-    let ui_weak_tray = ui.as_weak();
-    let tray_timer = slint::Timer::default();
-    tray_timer.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || {
-        while let Ok(event) = MenuEvent::receiver().try_recv() {
-            if event.id == open_id {
-                if let Some(ui) = ui_weak_tray.upgrade() {
+    let weak_menu = Mutex::new(ui.as_weak());
+    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        if event.id == open_id {
+            let weak = weak_menu.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
                     let _ = ui.show();
                 }
-            } else if event.id == quit_id {
+            });
+        } else if event.id == quit_id {
+            let _ = slint::invoke_from_event_loop(|| {
                 let _ = slint::quit_event_loop();
-            }
+            });
         }
-        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                ..
-            } = event
-            {
-                if let Some(ui) = ui_weak_tray.upgrade() {
+    }));
+
+    let weak_click = Mutex::new(ui.as_weak());
+    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = event
+        {
+            let weak = weak_click.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
                     let _ = ui.show();
                 }
-            }
+            });
         }
-    });
+    }));
 
-    let _ = ui.run();
+    // Запуск с ключом --tray (например, из автозагрузки) стартует сразу в трее.
+    if !std::env::args().any(|a| a == "--tray") {
+        let _ = ui.show();
+    }
+    // Не завершается при скрытии окна — только по «Выход».
+    let _ = slint::run_event_loop_until_quit();
 }
