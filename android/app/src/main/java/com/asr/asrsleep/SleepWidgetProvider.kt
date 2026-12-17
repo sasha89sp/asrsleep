@@ -58,6 +58,44 @@ class SleepWidgetProvider : AppWidgetProvider() {
                 }
             } catch (_: Exception) {}
         }
+
+        @JvmStatic
+        fun sendSleepCommand(context: Context): Pair<String, Boolean> {
+            val notConfigured = Pair("Задайте IP в AsrSleep", false)
+
+            val configFile = File(context.filesDir, "config.json")
+            if (!configFile.exists()) return notConfigured
+
+            val json = try {
+                JSONObject(configFile.readText())
+            } catch (e: Exception) {
+                return notConfigured
+            }
+            val ip = json.optString("ip", "").trim()
+            val port = json.optInt("port", 8765)
+            val token = json.optString("token", "").trim()
+            if (ip.isEmpty()) return notConfigured
+
+            val conn = URL("http://$ip:$port/sleep").openConnection() as HttpURLConnection
+            return try {
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 3000
+                conn.readTimeout = 3000
+                conn.doOutput = true
+                conn.setFixedLengthStreamingMode(0)
+                conn.setRequestProperty("X-Token", token)
+                conn.outputStream.close()
+                when (conn.responseCode) {
+                    200 -> Pair("Ноутбук уходит в сон", true)
+                    403 -> Pair("Неверный токен", false)
+                    else -> Pair("ПК недоступен", false)
+                }
+            } catch (e: Exception) {
+                Pair("ПК недоступен", false)
+            } finally {
+                conn.disconnect()
+            }
+        }
     }
 
     override fun onUpdate(
@@ -126,42 +164,5 @@ class SleepWidgetProvider : AppWidgetProvider() {
                 pendingResult.finish()
             }
         }.start()
-    }
-
-    private fun sendSleepCommand(context: Context): Pair<String, Boolean> {
-        val notConfigured = Pair("Задайте IP в AsrSleep", false)
-
-        val configFile = File(context.filesDir, "config.json")
-        if (!configFile.exists()) return notConfigured
-
-        val json = try {
-            JSONObject(configFile.readText())
-        } catch (e: Exception) {
-            return notConfigured
-        }
-        val ip = json.optString("ip", "").trim()
-        val port = json.optInt("port", 8765)
-        val token = json.optString("token", "").trim()
-        if (ip.isEmpty()) return notConfigured
-
-        val conn = URL("http://$ip:$port/sleep").openConnection() as HttpURLConnection
-        return try {
-            conn.requestMethod = "POST"
-            conn.connectTimeout = 3000
-            conn.readTimeout = 3000
-            conn.doOutput = true
-            conn.setFixedLengthStreamingMode(0)
-            conn.setRequestProperty("X-Token", token)
-            conn.outputStream.close()
-            when (conn.responseCode) {
-                200 -> Pair("Ноутбук уходит в сон", true)
-                403 -> Pair("Неверный токен", false)
-                else -> Pair("ПК недоступен", false)
-            }
-        } catch (e: Exception) {
-            Pair("ПК недоступен", false)
-        } finally {
-            conn.disconnect()
-        }
     }
 }

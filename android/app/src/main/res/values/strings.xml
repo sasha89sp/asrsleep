@@ -4,4 +4,5 @@
     <string name="widget_description">Одно нажатие — ноутбук уходит в сон</string>
     <string name="widget_sleep_label">Сон</string>
     <string name="widget_sleep_sub">AsrSleep ПК</string>
+    <string name="tile_label">Сон ПК</string>
 </resources>

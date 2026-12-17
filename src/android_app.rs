@@ -116,6 +116,36 @@ fn discover_pc() -> Option<(String, u16)> {
     None
 }
 
+fn check_pc_online(ip: &str, port: u16) -> bool {
+    let ip = ip.trim();
+    if ip.is_empty() {
+        return false;
+    }
+    let addr: SocketAddr = match (ip, port).to_socket_addrs().ok().and_then(|mut it| it.next()) {
+        Some(a) => a,
+        None => return false,
+    };
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(1500)) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1500)));
+
+    let request = format!(
+        "GET /ping HTTP/1.1\r\nHost: {ip}:{port}\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+
+    let mut status_line = String::new();
+    if BufReader::new(&stream).read_line(&mut status_line).is_err() {
+        return false;
+    }
+    status_line.contains(" 200")
+}
+
 #[unsafe(no_mangle)]
 pub fn android_main(app: slint::android::AndroidApp) {
     // Тот же каталог, что context.filesDir в Kotlin: приложение и виджет делят config.json.
@@ -130,10 +160,35 @@ pub fn android_main(app: slint::android::AndroidApp) {
 
     let ui = AppWindow::new().expect("Failed to create Slint Android UI");
     ui.set_is_android(true);
-    ui.set_target_ip(initial.ip.into());
+    ui.set_target_ip(initial.ip.clone().into());
     ui.set_port(initial.port.to_string().into());
     ui.set_token(initial.token.into());
-    ui.set_status_text("Готово".into());
+
+    let initial_ip = initial.ip.trim().to_string();
+    let initial_port = initial.port;
+    if initial_ip.is_empty() {
+        ui.set_status_kind(0);
+        ui.set_status_text("Укажите IP ПК или нажмите «Найти»".into());
+    } else {
+        ui.set_status_kind(0);
+        ui.set_status_text("Проверка статуса ПК…".into());
+
+        let ui_handle = ui.as_weak();
+        thread::spawn(move || {
+            let online = check_pc_online(&initial_ip, initial_port);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_handle.upgrade() {
+                    if online {
+                        ui.set_status_kind(1);
+                        ui.set_status_text("Компьютер в сети 🟢".into());
+                    } else {
+                        ui.set_status_kind(0);
+                        ui.set_status_text("Компьютер спит / не в сети ⚪".into());
+                    }
+                }
+            });
+        });
+    }
 
     // Автосохранение при каждом изменении полей.
     {
@@ -146,6 +201,9 @@ pub fn android_main(app: slint::android::AndroidApp) {
                 cfg.port = parse_port(&ui.get_port());
                 cfg.token = ui.get_token().trim().to_string();
                 let _ = cfg.save(&path);
+
+                ui.set_status_kind(0);
+                ui.set_status_text("Настройки сохранены".into());
             }
         });
     }
