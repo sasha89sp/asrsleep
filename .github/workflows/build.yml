@@ -65,8 +65,17 @@ jobs:
           echo "Using NDK: $NDK"
           echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
 
+      # Сборочный скрипт Slint ищет android.jar; cargo-ndk подменяет ANDROID_PLATFORM,
+      # поэтому путь к jar задаём явно (берём самую новую установленную платформу).
+      - name: Locate android.jar
+        run: |
+          JAR=$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -n 1)
+          echo "Using android.jar: $JAR"
+          test -f "$JAR"
+          echo "ANDROID_JAR=$JAR" >> "$GITHUB_ENV"
+
       - name: Build Rust library for Android
-        run: cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release --lib --locked
+        run: cargo ndk -t arm64-v8a -P 26 -o android/app/src/main/jniLibs build --release --lib --locked
 
       # libc++_shared.so нужен в APK только если библиотека на него ссылается.
       - name: Bundle libc++_shared.so if required
