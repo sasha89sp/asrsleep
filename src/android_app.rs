@@ -66,20 +66,20 @@ fn parse_port(text: &str) -> u16 {
     text.trim().parse::<u16>().ok().filter(|p| *p != 0).unwrap_or(DEFAULT_PORT)
 }
 
-fn send_test_request(ip: &str, port: u16, token: &str) -> (&'static str, bool) {
-    const UNREACHABLE: (&str, bool) = ("ПК недоступен", false);
+fn send_test_request(ip: &str, port: u16, token: &str) -> (String, bool) {
+    let unreachable = ("ПК недоступен".to_string(), false);
 
     let ip = ip.trim();
     if ip.is_empty() {
-        return ("Укажите IP-адрес ПК", false);
+        return ("Укажите IP-адрес ПК".to_string(), false);
     }
     let addr: SocketAddr = match (ip, port).to_socket_addrs().ok().and_then(|mut it| it.next()) {
         Some(a) => a,
-        None => return UNREACHABLE,
+        None => return unreachable,
     };
     let mut stream = match TcpStream::connect_timeout(&addr, TIMEOUT) {
         Ok(s) => s,
-        Err(_) => return UNREACHABLE,
+        Err(_) => return unreachable,
     };
     let _ = stream.set_read_timeout(Some(TIMEOUT));
     let _ = stream.set_write_timeout(Some(TIMEOUT));
@@ -89,20 +89,54 @@ fn send_test_request(ip: &str, port: u16, token: &str) -> (&'static str, bool) {
         token = token.trim()
     );
     if stream.write_all(request.as_bytes()).is_err() {
-        return UNREACHABLE;
+        return unreachable;
     }
 
     let mut status_line = String::new();
-    if BufReader::new(&stream).read_line(&mut status_line).is_err() {
-        return UNREACHABLE;
+    let mut reader = BufReader::new(&stream);
+    if reader.read_line(&mut status_line).is_err() {
+        return unreachable;
     }
-    if status_line.contains(" 200") {
-        ("Связь и токен верны", true)
-    } else if status_line.contains(" 403") {
-        ("Неверный токен", false)
-    } else {
-        UNREACHABLE
+    if status_line.contains(" 403") {
+        return ("Неверный токен".to_string(), false);
     }
+    if !status_line.contains(" 200") {
+        return unreachable;
+    }
+
+    // Также запросим /status, чтобы увидеть текущий таймер сна на ПК
+    let mut stream2 = match TcpStream::connect_timeout(&addr, TIMEOUT) {
+        Ok(s) => s,
+        Err(_) => return ("Связь и токен верны".to_string(), true),
+    };
+    let _ = stream2.set_read_timeout(Some(TIMEOUT));
+    let _ = stream2.set_write_timeout(Some(TIMEOUT));
+    let req_status = format!(
+        "GET /status HTTP/1.1\r\nHost: {ip}:{port}\r\nConnection: close\r\n\r\n"
+    );
+    if stream2.write_all(req_status.as_bytes()).is_ok() {
+        let mut r2 = BufReader::new(&stream2);
+        let mut s_line = String::new();
+        if r2.read_line(&mut s_line).is_ok() && s_line.contains(" 200") {
+            let mut body = String::new();
+            let _ = r2.read_to_string(&mut body);
+            if body.contains("PENDING:") {
+                if let Some(secs_str) = body.strip_prefix("PENDING:") {
+                    if let Ok(secs) = secs_str.trim().parse::<i32>() {
+                        let m = secs / 60;
+                        let s = secs % 60;
+                        if m > 0 {
+                            return (format!("Связь в норме. До сна: {} мин {} сек", m, s), true);
+                        } else {
+                            return (format!("Связь в норме. До сна: {} сек", s), true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ("Связь и токен верны".to_string(), true)
 }
 
 fn discover_pc() -> Option<(String, u16)> {
@@ -251,12 +285,13 @@ pub fn android_main(app: slint::android::AndroidApp) {
         });
     }
 
-    // «Сон через X мин»: таймер отложенного сна
+    // «Сон через X мин» (произвольное число минут)
     {
         let ui_weak = ui.as_weak();
         let path = cfg_path.clone();
-        ui.on_sleep_delay_clicked(move |minutes| {
+        ui.on_sleep_delay_custom_clicked(move |minutes_str| {
             let Some(ui) = ui_weak.upgrade() else { return };
+            let minutes = minutes_str.trim().parse::<i32>().unwrap_or(30).max(1);
             let ip = ui.get_target_ip().trim().to_string();
             let port = parse_port(&ui.get_port());
             let token = ui.get_token().trim().to_string();

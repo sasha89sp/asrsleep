@@ -214,6 +214,25 @@ fn handle_client(
         return;
     }
 
+    if first_line.starts_with("GET /status") {
+        let (pending, secs) = {
+            let st = lock(&state);
+            (st.sleep_pending, st.pending_seconds_left)
+        };
+        let body = if pending {
+            format!("PENDING:{}", secs)
+        } else {
+            "IDLE".to_string()
+        };
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let _ = stream.write_all(resp.as_bytes());
+        return;
+    }
+
     let expected_token = {
         let st = lock(&state);
         st.config.token.clone()
@@ -261,6 +280,7 @@ fn handle_client(
                 st.sleep_pending = true;
                 st.pending_seconds_left = delay_minutes * 60;
                 let secs = st.pending_seconds_left;
+                play_warning_beep();
                 let ui_w = ui_handle.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_w.upgrade() {
@@ -488,6 +508,27 @@ pub fn run() {
                 ui.set_sleep_pending(false);
                 ui.set_status_kind(1);
                 ui.set_status_text("Сон на сегодня отменен".into());
+            }
+        });
+    }
+
+    // Запуск отложенного сна на произвольное число минут
+    {
+        let state = state.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_sleep_delay_custom_clicked(move |minutes_str| {
+            let minutes = minutes_str.trim().parse::<i32>().unwrap_or(30).max(1);
+            let mut st = lock(&state);
+            st.sleep_pending = true;
+            st.pending_seconds_left = minutes * 60;
+            let secs = st.pending_seconds_left;
+            play_warning_beep();
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_sleep_pending(true);
+                ui.set_pending_text(format!("Компьютер уснет через {} мин...", secs / 60).into());
+                ui.set_status_kind(1);
+                ui.set_status_text(format!("Таймер запущен на {} мин", minutes).into());
+                let _ = ui.show();
             }
         });
     }

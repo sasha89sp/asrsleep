@@ -73,9 +73,12 @@ export component AppWindow inherits Window {
     in-out property <bool> sleep-pending: false;
     in-out property <string> pending-text: "";
 
+    in-out property <string> delay-input: "30";
+
     callback save-clicked();
     callback sleep-clicked();
     callback sleep-delay-clicked(int);
+    callback sleep-delay-custom-clicked(string);
     callback test-clicked();
     callback discover-clicked();
     callback snooze-clicked();
@@ -88,10 +91,10 @@ export component AppWindow inherits Window {
 
     min-width: is-android ? 300px : 400px;
     max-width: is-android ? 100000px : 400px;
-    min-height: is-android ? 420px : 350px;
-    max-height: is-android ? 100000px : 350px;
+    min-height: is-android ? 420px : (root.sleep-pending ? 480px : 350px);
+    max-height: is-android ? 100000px : (root.sleep-pending ? 650px : 350px);
     preferred-width: is-android ? 360px : 400px;
-    preferred-height: is-android ? 640px : 350px;
+    preferred-height: is-android ? 640px : (root.sleep-pending ? 480px : 350px);
 
     // ===================== WINDOWS =====================
     if !root.is-android : VerticalLayout {
@@ -197,6 +200,43 @@ export component AppWindow inherits Window {
                         placeholder-text: "00";
                         text <=> root.schedule-minute;
                         edited => { root.config-changed(); }
+                    }
+                }
+            }
+        }
+
+        Card {
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+
+                Text {
+                    text: "ОТЛОЖЕННЫЙ СОН";
+                    color: Pal.muted;
+                    font-size: 11px;
+                    font-weight: 700;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit {
+                        width: 80px;
+                        input-type: number;
+                        text <=> root.delay-input;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "мин";
+                        color: Pal.muted;
+                        vertical-alignment: center;
+                        font-size: 13px;
+                    }
+                    AccentButton {
+                        height: 36px;
+                        text: "Запустить таймер сна";
+                        fill: #1e293b;
+                        horizontal-stretch: 1;
+                        clicked => { root.sleep-delay-custom-clicked(root.delay-input); }
                     }
                 }
             }
@@ -377,22 +417,27 @@ export component AppWindow inherits Window {
         }
 
         HorizontalLayout {
-            spacing: 10px;
-            AccentButton {
-                height: 42px;
-                border-radius: 12px;
+            spacing: 8px;
+            LineEdit {
+                width: 70px;
+                input-type: number;
+                text <=> root.delay-input;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "мин";
+                color: Pal.muted;
+                vertical-alignment: center;
                 font-size: 13px;
-                text: "Сон через 30 мин";
-                fill: #1e293b;
-                clicked => { root.sleep-delay-clicked(30); }
             }
             AccentButton {
                 height: 42px;
                 border-radius: 12px;
                 font-size: 13px;
-                text: "Сон через 60 мин";
+                text: "Сон через N мин";
                 fill: #1e293b;
-                clicked => { root.sleep-delay-clicked(60); }
+                horizontal-stretch: 1;
+                clicked => { root.sleep-delay-custom-clicked(root.delay-input); }
             }
         }
 
