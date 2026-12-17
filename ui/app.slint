@@ -1,0 +1,248 @@
+import { Button, CheckBox, LineEdit, VerticalBox, HorizontalBox } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    title: "AsrSleep";
+    min-width: is-android ? 320px : 380px;
+    min-height: is-android ? 480px : 360px;
+    preferred-width: is-android ? 360px : 400px;
+    preferred-height: is-android ? 640px : 380px;
+    background: #0f172a;
+
+    in property <bool> is-android: false;
+
+    // Windows properties
+    in-out property <bool> schedule-enabled: true;
+    in-out property <string> schedule-hour: "02";
+    in-out property <string> schedule-minute: "00";
+    in property <string> local-ip: "127.0.0.1";
+
+    // Shared properties
+    in-out property <string> target-ip: "192.168.1.100";
+    in-out property <string> port: "8765";
+    in-out property <string> token: "482915";
+    in-out property <string> status-text: "";
+
+    callback save-clicked();
+    callback sleep-clicked();
+    callback config-changed();
+
+    VerticalBox {
+        padding: 20px;
+        spacing: 14px;
+
+        // Header
+        HorizontalBox {
+            spacing: 10px;
+            alignment: start;
+
+            Text {
+                text: "AsrSleep";
+                font-size: 22px;
+                font-weight: 700;
+                color: #f8fafc;
+            }
+            Text {
+                text: is-android ? "Android" : "Windows";
+                font-size: 13px;
+                color: #38bdf8;
+                vertical-alignment: bottom;
+            }
+        }
+
+        // ==================== WINDOWS UI ====================
+        if !is-android : VerticalBox {
+            spacing: 12px;
+            padding: 0px;
+
+            // Schedule card
+            Rectangle {
+                background: #1e293b;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: #334155;
+
+                VerticalBox {
+                    padding: 14px;
+                    spacing: 10px;
+
+                    CheckBox {
+                        text: "Сон по расписанию (ежедневно)";
+                        checked <=> root.schedule-enabled;
+                    }
+
+                    HorizontalBox {
+                        spacing: 8px;
+                        alignment: start;
+
+                        Text {
+                            text: "Время:";
+                            color: #cbd5e1;
+                            vertical-alignment: center;
+                        }
+                        LineEdit {
+                            width: 56px;
+                            text <=> root.schedule-hour;
+                            placeholder-text: "02";
+                        }
+                        Text {
+                            text: ":";
+                            color: #f8fafc;
+                            font-size: 18px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        LineEdit {
+                            width: 56px;
+                            text <=> root.schedule-minute;
+                            placeholder-text: "00";
+                        }
+                    }
+                }
+            }
+
+            // Network / Android connection card
+            Rectangle {
+                background: #1e293b;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: #334155;
+
+                VerticalBox {
+                    padding: 14px;
+                    spacing: 10px;
+
+                    Text {
+                        text: "Подключение телефона (Wi-Fi)";
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: #94a3b8;
+                    }
+
+                    HorizontalBox {
+                        spacing: 8px;
+                        alignment: space-between;
+                        Text {
+                            text: "IP этого ПК:";
+                            color: #cbd5e1;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.local-ip;
+                            color: #38bdf8;
+                            font-size: 15px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    HorizontalBox {
+                        spacing: 8px;
+                        Text {
+                            text: "Порт:";
+                            width: 60px;
+                            color: #cbd5e1;
+                            vertical-alignment: center;
+                        }
+                        LineEdit {
+                            text <=> root.port;
+                            placeholder-text: "8765";
+                        }
+                    }
+
+                    HorizontalBox {
+                        spacing: 8px;
+                        Text {
+                            text: "Токен:";
+                            width: 60px;
+                            color: #cbd5e1;
+                            vertical-alignment: center;
+                        }
+                        LineEdit {
+                            text <=> root.token;
+                            placeholder-text: "482915";
+                        }
+                    }
+                }
+            }
+
+            Button {
+                text: "Сохранить";
+                primary: true;
+                height: 40px;
+                clicked => { root.save-clicked(); }
+            }
+
+            if root.status-text != "" : Text {
+                text: root.status-text;
+                color: #38bdf8;
+                font-size: 13px;
+                horizontal-alignment: center;
+            }
+        }
+
+        // ==================== ANDROID UI ====================
+        if is-android : VerticalBox {
+            spacing: 14px;
+            padding: 0px;
+
+            Rectangle {
+                background: #1e293b;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: #334155;
+
+                VerticalBox {
+                    padding: 16px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "IP-адрес ПК";
+                        color: #94a3b8;
+                        font-size: 13px;
+                    }
+                    LineEdit {
+                        text <=> root.target-ip;
+                        placeholder-text: "192.168.1.100";
+                        edited => { root.config-changed(); }
+                    }
+
+                    Text {
+                        text: "Порт";
+                        color: #94a3b8;
+                        font-size: 13px;
+                    }
+                    LineEdit {
+                        text <=> root.port;
+                        placeholder-text: "8765";
+                        edited => { root.config-changed(); }
+                    }
+
+                    Text {
+                        text: "Токен";
+                        color: #94a3b8;
+                        font-size: 13px;
+                    }
+                    LineEdit {
+                        text <=> root.token;
+                        placeholder-text: "482915";
+                        edited => { root.config-changed(); }
+                    }
+                }
+            }
+
+            Button {
+                text: "Усыпить ПК";
+                primary: true;
+                height: 54px;
+                clicked => { root.sleep-clicked(); }
+            }
+
+            Text {
+                text: root.status-text;
+                color: #38bdf8;
+                font-size: 15px;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

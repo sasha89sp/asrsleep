@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">AsrSleep</string>
+    <string name="widget_sleep_label">Сон</string>
+</resources>
