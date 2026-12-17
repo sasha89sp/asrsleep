@@ -181,6 +181,26 @@ fn wake_listener(port: u16) {
     let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(300));
 }
 
+fn start_discovery_server(cfg: Arc<Mutex<Config>>) {
+    thread::spawn(move || {
+        let socket = match UdpSocket::bind(("0.0.0.0", 8766)) {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        let mut buf = [0u8; 1024];
+        loop {
+            if let Ok((n, src)) = socket.recv_from(&mut buf) {
+                let msg = String::from_utf8_lossy(&buf[..n]);
+                if msg.trim() == "ASRSLEEP_DISCOVER" {
+                    let port = lock(&cfg).port;
+                    let response = format!("ASRSLEEP_HERE:{}", port);
+                    let _ = socket.send_to(response.as_bytes(), src);
+                }
+            }
+        }
+    });
+}
+
 // ---------------------------------------------------------------- приложение
 
 pub fn run() {
@@ -197,6 +217,7 @@ pub fn run() {
 
     start_scheduler(shared.clone());
     start_http_server(shared.clone());
+    start_discovery_server(shared.clone());
 
     let ui = AppWindow::new().expect("Failed to create Slint window");
     ui.set_is_android(false);

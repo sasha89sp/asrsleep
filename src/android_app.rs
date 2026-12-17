@@ -94,6 +94,28 @@ fn send_test_request(ip: &str, port: u16, token: &str) -> (&'static str, bool) {
     }
 }
 
+fn discover_pc() -> Option<(String, u16)> {
+    use std::net::UdpSocket;
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.set_broadcast(true).ok()?;
+    socket.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    
+    let broadcast_addr = SocketAddr::from(([255, 255, 255, 255], 8766));
+    socket.send_to(b"ASRSLEEP_DISCOVER", &broadcast_addr).ok()?;
+
+    let mut buf = [0u8; 1024];
+    if let Ok((n, src)) = socket.recv_from(&mut buf) {
+        let msg = String::from_utf8_lossy(&buf[..n]);
+        if let Some(port_str) = msg.strip_prefix("ASRSLEEP_HERE:") {
+            if let Ok(port) = port_str.trim().parse::<u16>() {
+                return Some((src.ip().to_string(), port));
+            }
+        }
+        return Some((src.ip().to_string(), DEFAULT_PORT));
+    }
+    None
+}
+
 #[unsafe(no_mangle)]
 pub fn android_main(app: slint::android::AndroidApp) {
     // Тот же каталог, что context.filesDir в Kotlin: приложение и виджет делят config.json.
@@ -186,6 +208,41 @@ pub fn android_main(app: slint::android::AndroidApp) {
                     if let Some(ui) = ui_handle.upgrade() {
                         ui.set_status_kind(if ok { 1 } else { 2 });
                         ui.set_status_text(text.into());
+                    }
+                });
+            });
+        });
+    }
+
+    // «Найти»: поиск ПК в локальной сети по UDP Broadcast.
+    {
+        let ui_weak = ui.as_weak();
+        let path = cfg_path.clone();
+        ui.on_discover_clicked(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            ui.set_status_kind(0);
+            ui.set_status_text("Поиск ПК в сети…".into());
+
+            let ui_handle = ui.as_weak();
+            let path_clone = path.clone();
+            thread::spawn(move || {
+                let result = discover_pc();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_handle.upgrade() {
+                        if let Some((ip, port)) = result {
+                            ui.set_target_ip(ip.clone().into());
+                            ui.set_port(port.to_string().into());
+                            ui.set_status_kind(1);
+                            ui.set_status_text(format!("ПК найден: {}", ip).into());
+
+                            let mut cfg = Config::load_or_create(&path_clone);
+                            cfg.ip = ip;
+                            cfg.port = port;
+                            let _ = cfg.save(&path_clone);
+                        } else {
+                            ui.set_status_kind(2);
+                            ui.set_status_text("ПК не найден в сети".into());
+                        }
                     }
                 });
             });

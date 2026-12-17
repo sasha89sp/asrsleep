@@ -73,6 +73,7 @@ export component AppWindow inherits Window {
     callback save-clicked();
     callback sleep-clicked();
     callback test-clicked();
+    callback discover-clicked();
     callback config-changed();
 
     title: "AsrSleep";
@@ -267,10 +268,21 @@ export component AppWindow inherits Window {
         VerticalLayout {
             spacing: 4px;
             Caption { text: "IP-адрес ПК"; }
-            LineEdit {
-                placeholder-text: "192.168.1.42";
-                text <=> root.target-ip;
-                edited => { root.config-changed(); }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    placeholder-text: "192.168.1.42";
+                    text <=> root.target-ip;
+                    edited => { root.config-changed(); }
+                    horizontal-stretch: 1;
+                }
+                AccentButton {
+                    width: 90px;
+                    height: 36px;
+                    text: "Найти";
+                    fill: #334155;
+                    clicked => { root.discover-clicked(); }
+                }
             }
         }
 
