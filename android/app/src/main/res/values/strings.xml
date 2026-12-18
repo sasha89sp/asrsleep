@@ -5,4 +5,5 @@
     <string name="widget_sleep_label">Сон</string>
     <string name="widget_sleep_sub">AsrSleep ПК</string>
     <string name="tile_label">Сон ПК</string>
+    <string name="tile_lock_label">Блокировка ПК</string>
 </resources>

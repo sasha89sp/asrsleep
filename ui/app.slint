@@ -52,18 +52,23 @@ component Caption inherits Text {
 export component AppWindow inherits Window {
     in property <bool> is-android: false;
 
-    // Windows
+    // Windows: сон по расписанию
     in-out property <bool> schedule-enabled: true;
     in-out property <bool> autostart-enabled: false;
     in-out property <string> schedule-hour: "02";
     in-out property <string> schedule-minute: "00";
     in property <string> local-ip: "127.0.0.1";
 
+    // Блокировка при бездействии
+    in-out property <bool> lock-enabled: false;
+    in-out property <string> lock-idle-minutes: "50";
+
     // Общие
     in-out property <string> target-ip: "";
     in-out property <string> port: "8765";
     in-out property <string> token: "";
     in-out property <string> status-text: "";
+    // 0 — нейтральный, 1 — успех, 2 — ошибка
     in-out property <int> status-kind: 0;
     in-out property <bool> sleep-pending: false;
     in-out property <string> pending-text: "";
@@ -72,6 +77,7 @@ export component AppWindow inherits Window {
 
     callback save-clicked();
     callback sleep-clicked();
+    callback lock-clicked();
     callback sleep-delay-clicked(int);
     callback sleep-delay-custom-clicked(string);
     callback test-clicked();
@@ -89,7 +95,7 @@ export component AppWindow inherits Window {
     min-height: is-android ? 420px : 520px;
     max-height: is-android ? 100000px : 10000px;
     preferred-width: is-android ? 360px : 460px;
-    preferred-height: is-android ? 640px : 600px;
+    preferred-height: is-android ? 640px : 640px;
 
     // ===================== WINDOWS =====================
     ScrollView {
@@ -247,6 +253,68 @@ export component AppWindow inherits Window {
                     spacing: 12px;
 
                     Text {
+                        text: "БЛОКИРОВКА ЭКРАНА";
+                        color: Pal.muted;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Блокировать при бездействии";
+                            color: Pal.text;
+                            font-size: 14px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Switch {
+                            checked <=> root.lock-enabled;
+                            toggled => { root.config-changed(); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Таймер бездействия:";
+                            color: Pal.muted;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        LineEdit {
+                            width: 64px;
+                            horizontal-alignment: center;
+                            input-type: number;
+                            placeholder-text: "50";
+                            text <=> root.lock-idle-minutes;
+                            edited => { root.config-changed(); }
+                        }
+                        Text {
+                            text: "мин";
+                            color: Pal.muted;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    AccentButton {
+                        height: 36px;
+                        text: "Заблокировать экран сейчас";
+                        fill: #334155;
+                        clicked => { root.lock-clicked(); }
+                    }
+                }
+            }
+
+            Card {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 12px;
+
+                    Text {
                         text: "ПОДКЛЮЧЕНИЕ ТЕЛЕФОНА";
                         color: Pal.muted;
                         font-size: 11px;
@@ -322,17 +390,17 @@ export component AppWindow inherits Window {
         visible: root.is-android;
         padding-left: 18px;
         padding-right: 18px;
-        padding-top: 44px;
-        padding-bottom: 32px;
-        spacing: 14px;
+        padding-top: 36px;
+        padding-bottom: 24px;
+        spacing: 12px;
         alignment: start;
 
         HorizontalLayout {
             spacing: 12px;
             Image {
                 source: @image-url("../assets/icon.png");
-                width: 40px;
-                height: 40px;
+                width: 36px;
+                height: 36px;
                 image-fit: contain;
             }
             VerticalLayout {
@@ -345,9 +413,9 @@ export component AppWindow inherits Window {
                     font-weight: 600;
                 }
                 Text {
-                    text: "Управление сном ПК";
+                    text: "Управление сном и блокировкой ПК";
                     color: Pal.muted;
-                    font-size: 12px;
+                    font-size: 11px;
                 }
             }
         }
@@ -401,20 +469,22 @@ export component AppWindow inherits Window {
             }
         }
 
-        Text {
-            text: "Сохраняется автоматически в общий config.json (виджет использует те же данные).";
-            color: #64748b;
-            font-size: 11px;
-            wrap: word-wrap;
-        }
-
         AccentButton {
-            height: 52px;
-            border-radius: 16px;
-            font-size: 16px;
+            height: 48px;
+            border-radius: 14px;
+            font-size: 15px;
             text: "Усыпить ПК сейчас";
             fill: @linear-gradient(90deg, #0ea5e9 0%, #6366f1 100%);
             clicked => { root.sleep-clicked(); }
+        }
+
+        AccentButton {
+            height: 44px;
+            border-radius: 12px;
+            font-size: 14px;
+            text: "Заблокировать экран ПК";
+            fill: #334155;
+            clicked => { root.lock-clicked(); }
         }
 
         HorizontalLayout {
@@ -432,7 +502,7 @@ export component AppWindow inherits Window {
                 font-size: 13px;
             }
             AccentButton {
-                height: 42px;
+                height: 40px;
                 border-radius: 12px;
                 font-size: 13px;
                 text: "Сон через N мин";
@@ -442,10 +512,56 @@ export component AppWindow inherits Window {
             }
         }
 
+        Card {
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Блокировка при бездействии";
+                        color: Pal.text;
+                        font-size: 13px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Switch {
+                        checked <=> root.lock-enabled;
+                        toggled => { root.config-changed(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Таймер бездействия:";
+                        color: Pal.muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    LineEdit {
+                        width: 54px;
+                        horizontal-alignment: center;
+                        input-type: number;
+                        placeholder-text: "50";
+                        text <=> root.lock-idle-minutes;
+                        edited => { root.config-changed(); }
+                    }
+                    Text {
+                        text: "мин";
+                        color: Pal.muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
         AccentButton {
-            height: 42px;
-            border-radius: 12px;
-            font-size: 14px;
+            height: 38px;
+            border-radius: 10px;
+            font-size: 13px;
             text: "Проверить связь";
             fill: #0f172a;
             clicked => { root.test-clicked(); }
@@ -454,7 +570,7 @@ export component AppWindow inherits Window {
         Text {
             text: root.status-text;
             color: root.status-kind == 2 ? Pal.err : root.status-kind == 1 ? Pal.ok : Pal.muted;
-            font-size: 13px;
+            font-size: 12px;
             font-weight: 500;
             horizontal-alignment: center;
             wrap: word-wrap;

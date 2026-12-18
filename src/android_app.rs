@@ -10,8 +10,7 @@ slint::include_modules!();
 
 const TIMEOUT: Duration = Duration::from_secs(3);
 
-/// POST /sleep с заголовком X-Token через std::net::TcpStream (без reqwest/OpenSSL).
-/// Возвращает (текст статуса, успех).
+/// POST /sleep с заголовком X-Token через std::net::TcpStream.
 fn send_sleep_request(ip: &str, port: u16, token: &str, delay_minutes: i32) -> (String, bool) {
     let unreachable = ("ПК недоступен".to_string(), false);
 
@@ -62,6 +61,67 @@ fn send_sleep_request(ip: &str, port: u16, token: &str, delay_minutes: i32) -> (
     }
 }
 
+/// POST /lock с заголовком X-Token: мгновенная блокировка экрана ПК.
+fn send_lock_request(ip: &str, port: u16, token: &str) -> (String, bool) {
+    let unreachable = ("ПК недоступен".to_string(), false);
+
+    let ip = ip.trim();
+    if ip.is_empty() {
+        return ("Укажите IP-адрес ПК".to_string(), false);
+    }
+    let addr: SocketAddr = match (ip, port).to_socket_addrs().ok().and_then(|mut it| it.next()) {
+        Some(a) => a,
+        None => return unreachable,
+    };
+    let mut stream = match TcpStream::connect_timeout(&addr, TIMEOUT) {
+        Ok(s) => s,
+        Err(_) => return unreachable,
+    };
+    let _ = stream.set_read_timeout(Some(TIMEOUT));
+    let _ = stream.set_write_timeout(Some(TIMEOUT));
+
+    let request = format!(
+        "POST /lock HTTP/1.1\r\nHost: {ip}:{port}\r\nX-Token: {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        token = token.trim()
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return unreachable;
+    }
+
+    let mut status_line = String::new();
+    if BufReader::new(&stream).read_line(&mut status_line).is_err() {
+        return unreachable;
+    }
+    if status_line.contains(" 200") {
+        ("Экран ПК заблокирован 🔒".to_string(), true)
+    } else if status_line.contains(" 403") {
+        ("Неверный токен".to_string(), false)
+    } else {
+        unreachable
+    }
+}
+
+/// POST /lock-config: отправка новых параметров автоблокировки на ПК.
+fn send_lock_config_request(ip: &str, port: u16, token: &str, enabled: bool, minutes: u32) {
+    let ip = ip.trim();
+    if ip.is_empty() {
+        return;
+    }
+    let addr: SocketAddr = match (ip, port).to_socket_addrs().ok().and_then(|mut it| it.next()) {
+        Some(a) => a,
+        None => return,
+    };
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(1500)) {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let req = format!(
+        "POST /lock-config HTTP/1.1\r\nHost: {ip}:{port}\r\nX-Token: {token}\r\nX-Lock-Enabled: {enabled}\r\nX-Lock-Minutes: {minutes}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        token = token.trim()
+    );
+    let _ = stream.write_all(req.as_bytes());
+}
+
 fn parse_port(text: &str) -> u16 {
     text.trim().parse::<u16>().ok().filter(|p| *p != 0).unwrap_or(DEFAULT_PORT)
 }
@@ -104,7 +164,7 @@ fn send_test_request(ip: &str, port: u16, token: &str) -> (String, bool) {
         return unreachable;
     }
 
-    // Также запросим /status, чтобы увидеть текущий таймер сна на ПК
+    // Также запросим /status, чтобы увидеть текущий таймер сна или блокировки на ПК
     let mut stream2 = match TcpStream::connect_timeout(&addr, TIMEOUT) {
         Ok(s) => s,
         Err(_) => return ("Связь и токен верны".to_string(), true),
@@ -129,6 +189,20 @@ fn send_test_request(ip: &str, port: u16, token: &str) -> (String, bool) {
                             return (format!("Связь в норме. До сна: {} мин {} сек", m, s), true);
                         } else {
                             return (format!("Связь в норме. До сна: {} сек", s), true);
+                        }
+                    }
+                }
+            } else if body.contains("LOCK_IDLE:") {
+                if let Some(rest) = body.strip_prefix("LOCK_IDLE:") {
+                    let mut parts = rest.split(':');
+                    if let Some(left_sec_str) = parts.next() {
+                        if let Ok(left_sec) = left_sec_str.trim().parse::<u32>() {
+                            let m = left_sec / 60;
+                            let s = left_sec % 60;
+                            return (
+                                format!("Связь в норме. До блокировки: {} мин {} сек", m, s),
+                                true,
+                            );
                         }
                     }
                 }
@@ -193,7 +267,6 @@ fn check_pc_online(ip: &str, port: u16) -> bool {
 
 #[unsafe(no_mangle)]
 pub fn android_main(app: slint::android::AndroidApp) {
-    // Тот же каталог, что context.filesDir в Kotlin: приложение и виджет делят config.json.
     let cfg_path = app
         .internal_data_path()
         .unwrap_or_else(|| PathBuf::from("."))
@@ -208,6 +281,8 @@ pub fn android_main(app: slint::android::AndroidApp) {
     ui.set_target_ip(initial.ip.clone().into());
     ui.set_port(initial.port.to_string().into());
     ui.set_token(initial.token.into());
+    ui.set_lock_enabled(initial.lock_enabled);
+    ui.set_lock_idle_minutes(initial.lock_idle_minutes.to_string().into());
 
     let initial_ip = initial.ip.trim().to_string();
     let initial_port = initial.port;
@@ -235,7 +310,7 @@ pub fn android_main(app: slint::android::AndroidApp) {
         });
     }
 
-    // Автосохранение при каждом изменении полей.
+    // Автосохранение при каждом изменении полей
     {
         let ui_weak = ui.as_weak();
         let path = cfg_path.clone();
@@ -245,7 +320,18 @@ pub fn android_main(app: slint::android::AndroidApp) {
                 cfg.ip = ui.get_target_ip().trim().to_string();
                 cfg.port = parse_port(&ui.get_port());
                 cfg.token = ui.get_token().trim().to_string();
+                let lock_enabled = ui.get_lock_enabled();
+                let lock_minutes = ui.get_lock_idle_minutes().trim().parse::<u32>().unwrap_or(50).max(1);
+                cfg.lock_enabled = lock_enabled;
+                cfg.lock_idle_minutes = lock_minutes;
                 let _ = cfg.save(&path);
+
+                let ip_c = cfg.ip.clone();
+                let port_c = cfg.port;
+                let token_c = cfg.token.clone();
+                thread::spawn(move || {
+                    send_lock_config_request(&ip_c, port_c, &token_c, lock_enabled, lock_minutes);
+                });
 
                 ui.set_status_kind(0);
                 ui.set_status_text("Настройки сохранены".into());
@@ -253,7 +339,39 @@ pub fn android_main(app: slint::android::AndroidApp) {
         });
     }
 
-    // «Усыпить ПК»: запрос в фоновом потоке, результат — в строку статуса.
+    // «Заблокировать экран ПК»
+    {
+        let ui_weak = ui.as_weak();
+        let path = cfg_path.clone();
+        ui.on_lock_clicked(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let ip = ui.get_target_ip().trim().to_string();
+            let port = parse_port(&ui.get_port());
+            let token = ui.get_token().trim().to_string();
+
+            let mut cfg = Config::load_or_create(&path);
+            cfg.ip = ip.clone();
+            cfg.port = port;
+            cfg.token = token.clone();
+            let _ = cfg.save(&path);
+
+            ui.set_status_kind(0);
+            ui.set_status_text("Блокировка…".into());
+
+            let ui_handle = ui.as_weak();
+            thread::spawn(move || {
+                let (text, ok) = send_lock_request(&ip, port, &token);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_handle.upgrade() {
+                        ui.set_status_kind(if ok { 1 } else { 2 });
+                        ui.set_status_text(text.into());
+                    }
+                });
+            });
+        });
+    }
+
+    // «Усыпить ПК»
     {
         let ui_weak = ui.as_weak();
         let path = cfg_path.clone();
@@ -318,7 +436,7 @@ pub fn android_main(app: slint::android::AndroidApp) {
         });
     }
 
-    // «Проверить связь»: тестовый запрос без усыпления ПК.
+    // «Проверить связь»
     {
         let ui_weak = ui.as_weak();
         let path = cfg_path.clone();
@@ -350,7 +468,7 @@ pub fn android_main(app: slint::android::AndroidApp) {
         });
     }
 
-    // «Найти»: поиск ПК в локальной сети по UDP Broadcast.
+    // «Найти»: поиск ПК в локальной сети по UDP Broadcast
     {
         let ui_weak = ui.as_weak();
         let path = cfg_path.clone();

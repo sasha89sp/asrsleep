@@ -15,6 +15,12 @@ pub struct Config {
     pub port: u16,
     pub token: String,
     pub autostart: bool,
+    pub lock_enabled: bool,
+    pub lock_idle_minutes: u32,
+    pub window_x: Option<i32>,
+    pub window_y: Option<i32>,
+    pub window_width: Option<u32>,
+    pub window_height: Option<u32>,
 }
 
 impl Default for Config {
@@ -27,6 +33,12 @@ impl Default for Config {
             port: DEFAULT_PORT,
             token: String::new(),
             autostart: false,
+            lock_enabled: false,
+            lock_idle_minutes: 50,
+            window_x: None,
+            window_y: None,
+            window_width: None,
+            window_height: None,
         }
     }
 }

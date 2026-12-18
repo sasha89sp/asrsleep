@@ -23,6 +23,7 @@ class SleepWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val ACTION_SLEEP = "com.asr.asrsleep.ACTION_SLEEP"
+        const val ACTION_LOCK = "com.asr.asrsleep.ACTION_LOCK"
         const val ACTION_VIBRATE = "com.asr.asrsleep.ACTION_VIBRATE"
         const val EXTRA_SUCCESS = "extra_success"
 
@@ -96,6 +97,44 @@ class SleepWidgetProvider : AppWidgetProvider() {
                 conn.disconnect()
             }
         }
+
+        @JvmStatic
+        fun sendLockCommand(context: Context): Pair<String, Boolean> {
+            val notConfigured = Pair("Задайте IP в AsrSleep", false)
+
+            val configFile = File(context.filesDir, "config.json")
+            if (!configFile.exists()) return notConfigured
+
+            val json = try {
+                JSONObject(configFile.readText())
+            } catch (e: Exception) {
+                return notConfigured
+            }
+            val ip = json.optString("ip", "").trim()
+            val port = json.optInt("port", 8765)
+            val token = json.optString("token", "").trim()
+            if (ip.isEmpty()) return notConfigured
+
+            val conn = URL("http://$ip:$port/lock").openConnection() as HttpURLConnection
+            return try {
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 3000
+                conn.readTimeout = 3000
+                conn.doOutput = true
+                conn.setFixedLengthStreamingMode(0)
+                conn.setRequestProperty("X-Token", token)
+                conn.outputStream.close()
+                when (conn.responseCode) {
+                    200 -> Pair("Экран ПК заблокирован 🔒", true)
+                    403 -> Pair("Неверный токен", false)
+                    else -> Pair("ПК недоступен", false)
+                }
+            } catch (e: Exception) {
+                Pair("ПК недоступен", false)
+            } finally {
+                conn.disconnect()
+            }
+        }
     }
 
     override fun onUpdate(
@@ -136,7 +175,6 @@ class SleepWidgetProvider : AppWidgetProvider() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        // Нажатие не открывает приложение — только отправляет команду сна.
         views.setOnClickPendingIntent(R.id.widget_sleep_root, pendingIntent)
         manager.updateAppWidget(appWidgetId, views)
     }
@@ -146,6 +184,23 @@ class SleepWidgetProvider : AppWidgetProvider() {
         if (intent.action == ACTION_VIBRATE) {
             val success = intent.getBooleanExtra(EXTRA_SUCCESS, false)
             vibrateFeedback(context.applicationContext, success)
+            return
+        }
+        if (intent.action == ACTION_LOCK) {
+            val pendingResult = goAsync()
+            val appContext = context.applicationContext
+            Thread {
+                val (message, success) = try {
+                    sendLockCommand(appContext)
+                } catch (e: Exception) {
+                    Pair("ПК недоступен", false)
+                }
+                vibrateFeedback(appContext, success)
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+                    pendingResult.finish()
+                }
+            }.start()
             return
         }
         if (intent.action != ACTION_SLEEP) return
