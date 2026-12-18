@@ -310,32 +310,38 @@ pub fn android_main(app: slint::android::AndroidApp) {
         });
     }
 
-    // Автосохранение при каждом изменении полей
+    // Автосохранение при каждом изменении полей (с debounce, чтобы ввод не лагал)
+    let save_timer = std::rc::Rc::new(slint::Timer::default());
     {
         let ui_weak = ui.as_weak();
         let path = cfg_path.clone();
+        let save_timer = save_timer.clone();
         ui.on_config_changed(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                let mut cfg = Config::load_or_create(&path);
-                cfg.ip = ui.get_target_ip().trim().to_string();
-                cfg.port = parse_port(&ui.get_port());
-                cfg.token = ui.get_token().trim().to_string();
-                let lock_enabled = ui.get_lock_enabled();
-                let lock_minutes = ui.get_lock_idle_minutes().trim().parse::<u32>().unwrap_or(50).max(1);
-                cfg.lock_enabled = lock_enabled;
-                cfg.lock_idle_minutes = lock_minutes;
-                let _ = cfg.save(&path);
+            let ui_weak = ui_weak.clone();
+            let path = path.clone();
+            save_timer.start(slint::TimerMode::SingleShot, Duration::from_millis(300), move || {
+                if let Some(ui) = ui_weak.upgrade() {
+                    let mut cfg = Config::load_or_create(&path);
+                    cfg.ip = ui.get_target_ip().trim().to_string();
+                    cfg.port = parse_port(&ui.get_port());
+                    cfg.token = ui.get_token().trim().to_string();
+                    let lock_enabled = ui.get_lock_enabled();
+                    let lock_minutes = ui.get_lock_idle_minutes().trim().parse::<u32>().unwrap_or(50).max(1);
+                    cfg.lock_enabled = lock_enabled;
+                    cfg.lock_idle_minutes = lock_minutes;
+                    let _ = cfg.save(&path);
 
-                let ip_c = cfg.ip.clone();
-                let port_c = cfg.port;
-                let token_c = cfg.token.clone();
-                thread::spawn(move || {
-                    send_lock_config_request(&ip_c, port_c, &token_c, lock_enabled, lock_minutes);
-                });
+                    let ip_c = cfg.ip.clone();
+                    let port_c = cfg.port;
+                    let token_c = cfg.token.clone();
+                    thread::spawn(move || {
+                        send_lock_config_request(&ip_c, port_c, &token_c, lock_enabled, lock_minutes);
+                    });
 
-                ui.set_status_kind(0);
-                ui.set_status_text("Настройки сохранены".into());
-            }
+                    ui.set_status_kind(0);
+                    ui.set_status_text("Настройки сохранены".into());
+                }
+            });
         });
     }
 

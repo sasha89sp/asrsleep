@@ -736,69 +736,87 @@ pub fn run() {
         });
     }
 
-    // Автосохранение при любых изменениях
+    // Автосохранение при любых изменениях (с debounce, чтобы ввод цифр не тормозил)
+    let save_timer = Rc::new(slint::Timer::default());
     let status_timer = Rc::new(slint::Timer::default());
     {
         let ui_weak = ui.as_weak();
         let state = state.clone();
         let path = cfg_path.clone();
+        let save_timer = save_timer.clone();
         let status_timer = status_timer.clone();
         ui.on_config_changed(move || {
-            let Some(ui) = ui_weak.upgrade() else { return };
+            let ui_weak = ui_weak.clone();
+            let state = state.clone();
+            let path = path.clone();
+            let status_timer = status_timer.clone();
 
-            let hour = ui.get_schedule_hour().trim().parse::<u32>().unwrap_or(2).min(23);
-            let minute = ui.get_schedule_minute().trim().parse::<u32>().unwrap_or(0).min(59);
-            let lock_idle_minutes = ui.get_lock_idle_minutes().trim().parse::<u32>().unwrap_or(50).max(1);
-            let lock_enabled = ui.get_lock_enabled();
-            let mut port = ui.get_port().trim().parse::<u16>().unwrap_or(DEFAULT_PORT);
-            if port < 1024 {
-                port = DEFAULT_PORT;
-            }
-            let mut token = ui.get_token().trim().to_string();
-            if token.is_empty() {
-                token = generate_token();
-            }
-            let autostart = ui.get_autostart_enabled();
-            let enabled = ui.get_schedule_enabled();
+            save_timer.start(slint::TimerMode::SingleShot, Duration::from_millis(300), move || {
+                let Some(ui) = ui_weak.upgrade() else { return };
 
-            let (old_port, save_result) = {
-                let mut st = lock(&state);
-                let old_port = st.config.port;
-                st.config.enabled = enabled;
-                st.config.autostart = autostart;
-                st.config.hour = hour;
-                st.config.minute = minute;
-                st.config.lock_enabled = lock_enabled;
-                st.config.lock_idle_minutes = lock_idle_minutes;
-                st.config.port = port;
-                st.config.token = token;
-                (old_port, st.config.save(&path))
-            };
-            update_startup_shortcut(autostart);
-            if old_port != port {
-                wake_listener(old_port);
-            }
-
-            match save_result {
-                Ok(_) => {
-                    ui.set_status_kind(1);
-                    ui.set_status_text("Настройки сохранены".into());
+                let hour = ui.get_schedule_hour().trim().parse::<u32>().unwrap_or(2).min(23);
+                let minute = ui.get_schedule_minute().trim().parse::<u32>().unwrap_or(0).min(59);
+                let lock_idle_minutes = ui.get_lock_idle_minutes().trim().parse::<u32>().unwrap_or(50).max(1);
+                let lock_enabled = ui.get_lock_enabled();
+                let mut port = ui.get_port().trim().parse::<u16>().unwrap_or(DEFAULT_PORT);
+                if port < 1024 {
+                    port = DEFAULT_PORT;
                 }
-                Err(_) => {
-                    ui.set_status_kind(2);
-                    ui.set_status_text("Не удалось записать config.json".into());
+                let mut token = ui.get_token().trim().to_string();
+                if token.is_empty() {
+                    token = generate_token();
                 }
-            }
-            let ui_weak2 = ui.as_weak();
-            status_timer.start(
-                slint::TimerMode::SingleShot,
-                Duration::from_secs(3),
-                move || {
-                    if let Some(ui) = ui_weak2.upgrade() {
-                        ui.set_status_text("".into());
+                let autostart = ui.get_autostart_enabled();
+                let enabled = ui.get_schedule_enabled();
+
+                let (old_port, old_autostart, save_result) = {
+                    let mut st = lock(&state);
+                    let old_port = st.config.port;
+                    let old_autostart = st.config.autostart;
+                    st.config.enabled = enabled;
+                    st.config.autostart = autostart;
+                    st.config.hour = hour;
+                    st.config.minute = minute;
+                    st.config.lock_enabled = lock_enabled;
+                    st.config.lock_idle_minutes = lock_idle_minutes;
+                    st.config.port = port;
+                    st.config.token = token;
+                    (old_port, old_autostart, st.config.save(&path))
+                };
+
+                // Запускаем обновление ярлыка только если реально изменилась галочка автозапуска,
+                // и строго в фоновом потоке, чтобы PowerShell не блокировал UI
+                if old_autostart != autostart {
+                    thread::spawn(move || {
+                        update_startup_shortcut(autostart);
+                    });
+                }
+
+                if old_port != port {
+                    wake_listener(old_port);
+                }
+
+                match save_result {
+                    Ok(_) => {
+                        ui.set_status_kind(1);
+                        ui.set_status_text("Настройки сохранены".into());
                     }
-                },
-            );
+                    Err(_) => {
+                        ui.set_status_kind(2);
+                        ui.set_status_text("Не удалось записать config.json".into());
+                    }
+                }
+                let ui_weak2 = ui_weak.clone();
+                status_timer.start(
+                    slint::TimerMode::SingleShot,
+                    Duration::from_secs(3),
+                    move || {
+                        if let Some(ui) = ui_weak2.upgrade() {
+                            ui.set_status_text("".into());
+                        }
+                    },
+                );
+            });
         });
     }
 
